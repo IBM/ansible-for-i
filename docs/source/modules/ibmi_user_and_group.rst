@@ -134,6 +134,10 @@ password
 
   If not specify, operation create will use the user name as the password, operation change will not change the password.
 
+  The password is passed to the system enclosed in single quotes, so it may contain special characters such as \ :literal:`!`\  and its case is preserved. Previously it was not quoted, which caused passwords with special characters to be rejected and, depending on the system password level, caused the password to be folded to upper case.
+
+  The values \ :literal:`\*USRPRF`\ , \ :literal:`\*NONE`\  and \ :literal:`\*SAME`\  are keywords and are not quoted.
+
   Valid only for operation create and change.
 
 

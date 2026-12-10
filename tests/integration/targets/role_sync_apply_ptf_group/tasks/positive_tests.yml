@@ -1,0 +1,94 @@
+---
+# Positive test cases for role sync_apply_ptf_group
+# Copyright (c) IBM Corporation 2019, 2026
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC IDs: PTC01
+# TC selection is controlled by tc_execute / tc_skip variables (see main.yml header).
+#
+# Only one positive TC is provided because the PTF group download and apply are long running.
+#
+# NOTE: test_credentials, test_ptf_group, test_repo_server, test_repo_dir and test_dest_dir
+#       are set in main.yml
+# NOTE: The group PTFs are applied with the role default apply_type (*DLYALL) and cannot be
+#       removed again by the test; the target is left with the PTFs of the group applied
+#       (or pending apply at the next IPL).
+
+# ─── PTC01 ────────────────────────────────────────────────────────────────────
+- name: PTC01 - Download a PTF group image from the cloud, sync and apply with delete=true
+  when: test_need_ptf_download | bool
+  block:
+    - name: PTC01 download the PTF group virtual image to the repo server
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_group }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_repo_dir }}"
+        delivery_format: '*IMAGE'
+        wait: true
+        clean_directory: true
+      register: download_result
+      delegate_to: "{{ test_repo_server }}"
+
+    - name: PTC01 assert download succeeded
+      ansible.builtin.assert:
+        that:
+          - download_result.rc == 0
+          - download_result.download_list is defined
+          - download_result.download_list | length > 0
+        fail_msg: "PTF group download failed"
+        success_msg: "PTF group {{ test_ptf_group }} download succeeded"
+
+    # The module returns file_path as the download directory with a trailing slash, which
+    # the role must handle.
+    - name: PTC01 sync_apply_ptf_group with delete=true
+      ansible.builtin.include_role:
+        name: sync_apply_ptf_group
+      vars:
+        sync_apply_ptf_group_ptf_group_info: "{{ {'file_path': download_result.download_list[0].file_path} }}"
+        sync_apply_ptf_group_src_host: "{{ test_repo_server }}"
+        sync_apply_ptf_group_dest: "{{ test_dest_dir }}"
+        sync_apply_ptf_group_delete: true
+
+    - name: PTC01 display role results
+      ansible.builtin.debug:
+        msg:
+          - "sync_apply_fail: {{ sync_apply_ptf_group_sync_apply_fail }}"
+          - "sync_result fail_list: {{ sync_apply_ptf_group_sync_result.fail_list | default([]) }}"
+          - "apply_result rc: {{ sync_apply_ptf_group_apply_result.rc | default('undefined') }}"
+
+    - name: PTC01 assert the files were transferred and the group was applied
+      ansible.builtin.assert:
+        that:
+          - not sync_apply_ptf_group_sync_apply_fail
+          - sync_apply_ptf_group_sync_result.success_list | length > 0
+          - sync_apply_ptf_group_sync_result.fail_list | length == 0
+          - sync_apply_ptf_group_apply_result.rc == 0
+        fail_msg: "PTF group was not transferred and applied: {{ sync_apply_ptf_group_sync_result }} {{ sync_apply_ptf_group_apply_result }}"
+        success_msg: "PTF group was transferred and applied"
+
+    - name: PTC01 check the staging directory was deleted from the target (delete=true)
+      ansible.builtin.stat:
+        path: "{{ sync_apply_ptf_group_path }}"
+      register: staging_stat
+
+    - name: PTC01 assert the staging directory was deleted from the target
+      ansible.builtin.assert:
+        that:
+          - not staging_stat.stat.exists
+        fail_msg: "Staging directory {{ sync_apply_ptf_group_path }} still exists on the target although delete=true"
+        success_msg: "Staging directory was deleted from the target as expected for delete=true"
+
+  always:
+    - name: PTC01 remove the staging base directory from the target (cleanup)
+      ansible.builtin.file:
+        path: "{{ test_dest_dir }}"
+        state: absent
+      ignore_errors: true
+
+    - name: PTC01 remove the downloaded PTF group directory from the repo server (cleanup)
+      ansible.builtin.file:
+        path: "{{ test_repo_dir }}"
+        state: absent
+      delegate_to: "{{ test_repo_server }}"
+      ignore_errors: true

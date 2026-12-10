@@ -47,6 +47,10 @@ options:
     description:
       - Specifies the password that allows the user to sign on the system.
       - If not specify, operation create will use the user name as the password, operation change will not change the password.
+      - The password is passed to the system enclosed in single quotes, so it may contain special characters such as C(!) and its case is preserved.
+        Previously it was not quoted, which caused passwords with special characters to be rejected and, depending on the
+        system password level, caused the password to be folded to upper case.
+      - The values C(*USRPRF), C(*NONE) and C(*SAME) are keywords and are not quoted.
       - Valid only for operation create and change.
     type: str
     default: '*SAME'
@@ -247,7 +251,25 @@ from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import ibmi_util
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import ibmi_module as imodule
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
+
+# Placeholder for the password while the command is assembled and its whitespace collapsed,
+# so that whitespace inside a password is never altered.
+PASSWORD_PLACEHOLDER = '@@PASSWORD@@'
+# Password special values that are keywords and must not be quoted.
+PASSWORD_SPECIAL_VALUES = ('*USRPRF', '*NONE', '*SAME')
+
+
+def cl_password(password):
+    '''Return the password as it must appear in the CL command.
+
+    Special values (*USRPRF, *NONE, *SAME) are keywords and are returned as is, as is an
+    empty value. Anything else is enclosed in single quotes, with embedded single quotes
+    doubled, so characters such as ! are accepted and the case of the password is preserved.
+    '''
+    if password == '' or password.strip().upper() in PASSWORD_SPECIAL_VALUES:
+        return password
+    return "'" + password.replace("'", "''") + "'"
 
 
 def main():
@@ -372,7 +394,7 @@ def main():
         if (user_group != '*NONE') and (not group_exist):
             module.fail_json(rc=256, msg=f"Group profile {user_group} not found")
 
-        command = f"QSYS/CRTUSRPRF USRPRF({user}) PASSWORD({password}) PWDEXP({expire}) STATUS({status})\
+        command = f"QSYS/CRTUSRPRF USRPRF({user}) PASSWORD({PASSWORD_PLACEHOLDER}) PWDEXP({expire}) STATUS({status})\
             USRCLS({user_class}) SPCAUT({authorities}) GRPPRF({user_group}) OWNER({owner}) TEXT('{text}') {parameters}"
 
     elif operation == 'change':
@@ -381,7 +403,7 @@ def main():
         if (user_group != '*NONE') and (user_group != '*SAME') and (not group_exist):
             module.fail_json(rc=256, msg=f"Group profile {user_group} not found")
 
-        command = f"QSYS/CHGUSRPRF USRPRF({user}) PASSWORD({password}) PWDEXP({expire}) STATUS({status})\
+        command = f"QSYS/CHGUSRPRF USRPRF({user}) PASSWORD({PASSWORD_PLACEHOLDER}) PWDEXP({expire}) STATUS({status})\
             USRCLS({user_class}) SPCAUT({authorities}) GRPPRF({user_group}) OWNER({owner}) TEXT('{text}') {parameters}"
 
     elif operation == 'delete':
@@ -405,10 +427,15 @@ def main():
         rc, out, err, job_log = ibmi_module.itoolkit_run_sql_once(command)
     else:
         command = ' '.join(command.split())  # keep only one space between adjacent strings
+        # Insert the quoted password after the whitespace collapse (first occurrence is the PASSWORD parameter).
+        command = command.replace(PASSWORD_PLACEHOLDER, cl_password(password), 1)
         if operation_done:
             rc = 0
         else:
-            rc, out, err, job_log = ibmi_module.itoolkit_run_command_once(command)
+            # The toolkit runs a command containing '?' through REXX (for return values), which breaks
+            # a password containing '?'. Force the plain command path for those commands only.
+            iopt = {'exec': 'cmd'} if '?' in command else None
+            rc, out, err, job_log = ibmi_module.itoolkit_run_command_once(command, iopt)
 
     if operation == 'display' or operation == 'display_group_members':
         if rc:

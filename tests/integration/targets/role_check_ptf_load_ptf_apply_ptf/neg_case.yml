@@ -5,7 +5,7 @@
   - name: Add repo server VM to Ansible in-memory inventory
     ansible.builtin.add_host:
       name: "repo_server_name"
-      ansible_ssh_host: ut2026p8.rch.stglabs.ibm.com
+      ansible_ssh_host: ut23p84.rch.stglabs.ibm.com
       ansible_user: tester
       groups: ibmi
       ansible_ssh_extra_args: -o StrictHostKeyChecking=no

@@ -1,0 +1,167 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# download_cloud_ptf_group_with_status.yml
+#
+# Description:
+#   Download a PTF group, cumulative package, TR, or individual PTF with requisites
+#   from the EFD cloud as virtual image (.BIN) volumes to the Ansible control node,
+#   then poll inline until the download reaches DOWNLOADED or the poll budget is
+#   exhausted.
+#
+#   Uses delivery_format='*IMAGE' with wait=false (async).  The EFD service first
+#   builds an ISO image on its side (PREPARING phase, typically 2-5 minutes for a
+#   group PTF), then the background file transfer runs (DOWNLOADING phase).  Both
+#   phases are advanced by the inline poll loop, so the playbook blocks until the
+#   download completes or times out.
+#
+#   On completion the fix_repo_extract_ptf_group_info role populates the
+#   ptf_group_image_info catalog table from the downloaded .TXT readme.
+#
+#   If the poll budget is exhausted before the download completes, the download
+#   continues in the background; run check_cloud_download_status.yml (for example as
+#   a scheduler job) to keep tracking it and advance it to DOWNLOADED.
+#
+#   The latest level of a PTF group is always fetched; the cloud API does not
+#   appear to support requesting a specific level.
+#
+# Parameters:
+#   ptf_id             -- PTF group ID (e.g. 'SF99965') or individual PTF ID.
+#                         SF-prefixed IDs are treated as groups.
+#   credentials        -- Credentials dict to validate PTF entitlement for the target:
+#                         {
+#                           'machine_model': 'HEX',
+#                           'machine_type' : '9080',
+#                           'serial_number': '9999A99',
+#                           'country'      : 'US'
+#                         }
+#   directory          -- Control-node directory to download the image volumes to.
+#   database           -- Path to the SQLite3 repo database on the control node.
+#                         Default: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+#                         Required to track the async download; must match the path
+#                         used in subsequent sync and apply steps.
+#   include_requisites -- Include requisite PTFs in the virtual image.
+#                         Default: false.  Not applicable to group IDs.
+#   poll_retries       -- Number of polling attempts before giving up.
+#                         Default: 30 (30 x 60 s = 30 minutes).
+#   poll_delay         -- Seconds between each status poll attempt. Default: 60.
+#
+# Command examples:
+#   # Group PTF download (async with inline poll, default):
+#   ansible-playbook download_cloud_ptf_group_with_status.yml \
+#     -l laptop -i hosts_ibmi.ini \
+#     -e "{'ptf_id': 'SF99965',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/gjertsen/ansible/ptf_repo/SF99965'}"
+#
+#   # Individual PTF with requisites as virtual image (for image-catalog path testing):
+#   ansible-playbook download_cloud_ptf_group_with_status.yml \
+#     -l laptop -i hosts_ibmi.ini \
+#     -e "{'ptf_id': 'SJ11230',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/gjertsen/ansible/ptf_repo/SJ11230',
+#          'include_requisites': true}"
+
+---
+- name: Download PTF group virtual image volumes from EFD cloud to control node
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Start async image download of PTF group from EFD cloud (wait=false)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ ptf_id }}"
+        credentials: "{{ credentials }}"
+        directory: "{{ directory }}"
+        delivery_format: '*IMAGE'
+        wait: false
+        use_repo_db: true
+        database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+        include_requisites: "{{ include_requisites | default(false) }}"
+      register: async_start_result
+      delegate_to: localhost
+
+    - name: Display async start result
+      ansible.builtin.debug:
+        msg: "{{ async_start_result }}"
+
+    - name: Fail if no download entry was returned
+      when: async_start_result.download_list | length == 0
+      ansible.builtin.fail:
+        msg: "ibmi_download_fix_from_cloud returned an empty download_list — cannot continue."
+
+    - name: Set efd_transaction_id and effective database path
+      ansible.builtin.set_fact:
+        async_txn_id: "{{ async_start_result.download_list[0].efd_transaction_id }}"
+        # Resolve ~ now — ibmi_fix_repo does not expand ~ in the database path
+        _effective_database: >-
+          {{ database | default(lookup('env', 'HOME') + '/ibmi_ansible/fix_management/repo.sqlite3') }}
+
+    - name: Poll download status until DOWNLOADED or FAILED
+      # *IMAGE downloads go through PREPARING (EFD ISO build, typically 2-5 min)
+      # then DOWNLOADING (file transfer).  Both phases are advanced by the status
+      # module.  Default budget: 30 retries x 60 s = 30 minutes.
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ async_txn_id }}"
+        credentials: "{{ credentials }}"
+        database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+      register: poll_result
+      delegate_to: localhost
+      retries: "{{ poll_retries | default(30) }}"
+      delay: "{{ poll_delay | default(60) }}"
+      failed_when: false
+      until: >-
+        poll_result.status_list is defined and
+        poll_result.status_list | length > 0 and
+        poll_result.status_list[0].download_status in ('DOWNLOADED', 'FAILED')
+
+    - name: Display final poll result
+      ansible.builtin.debug:
+        msg: "{{ poll_result }}"
+
+    - name: Report outcome
+      ansible.builtin.debug:
+        msg: >-
+          {% set s = poll_result.status_list[0] %}
+          {% if s.download_status == 'DOWNLOADED' %}
+          SUCCESS: {{ ptf_id }} downloaded to {{ s.file_path }}
+          (efd_transaction_id={{ async_txn_id }}).
+          {% elif s.download_status == 'FAILED' %}
+          FAILED: {{ ptf_id }} download failed
+          (efd_transaction_id={{ async_txn_id }}).
+          {% else %}
+          TIMEOUT: download still in status {{ s.download_status }} after all poll
+          attempts. Run check_cloud_download_status.yml later to continue tracking.
+          {% endif %}
+
+    - name: Fail the play if download ended in FAILED state
+      when: poll_result.status_list[0].download_status == 'FAILED'
+      ansible.builtin.fail:
+        msg: >-
+          Download FAILED for ptf_id={{ ptf_id }}
+          efd_transaction_id={{ async_txn_id }}.
+          Check the .error sentinel file in {{ directory }}/_meta/ for details.
+
+    - name: Extract PTF group info into catalog (ptf_group_image_info)
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.fix_repo_extract_ptf_group_info
+      vars:
+        fix_repo_extract_ptf_group_info_database: "{{ _effective_database }}"
+        fix_repo_extract_ptf_group_info_order_id: "{{ async_txn_id }}"
+      # PTF group IDs use the SF##### prefix.  Individual PTFs go to single_ptf_info below.
+      when:
+        - poll_result.status_list[0].download_status == 'DOWNLOADED'
+        - ptf_id is match('^SF\\d{5}$')
+
+    - name: Extract single PTF info into catalog (single_ptf_info, primary + requisites)
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.fix_repo_extract_single_ptf_image_info
+      vars:
+        fix_repo_extract_single_ptf_image_info_database: "{{ _effective_database }}"
+        fix_repo_extract_single_ptf_image_info_order_id: "{{ async_txn_id }}"
+      when:
+        - poll_result.status_list[0].download_status == 'DOWNLOADED'
+        - not (ptf_id is match('^SF\\d{5}$'))

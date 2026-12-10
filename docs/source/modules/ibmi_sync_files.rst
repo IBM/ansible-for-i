@@ -4,8 +4,8 @@
 .. _ibmi_sync_files_module:
 
 
-ibmi_sync_files -- Synchronize a list of files from current IBM i node A to another IBM i node B.
-=================================================================================================
+ibmi_sync_files -- Synchronize a list of files from current node A (IBM i or Linux) to an IBM i node B.
+=======================================================================================================
 
 
 
@@ -16,8 +16,10 @@ ibmi_sync_files -- Synchronize a list of files from current IBM i node A to anot
 
 Synopsis
 --------
-- The \ :literal:`ibmi\_sync\_files`\  module synchronize a list of files from current IBM i node to another IBM i node.
-- Only supports SAVF(.file) and MBR(only supports "database" subtype Physical files(PF-DTA attribute)) format synchronize between QSYS and QSYS.
+- The \ :literal:`ibmi\_sync\_files`\  module synchronize a list of files from the current node A to an IBM i node B.
+- Node A is typically an IBM i node, but can also be a Linux node (for example, a control node or repository server). The destination node B must be an IBM i node.
+- Files under QSYS.LIB are limited to SAVF(.file) and MBR(only supports "database" subtype Physical files(PF-DTA attribute)) format.
+- Other files, such as an IFS file or a file on a Linux node, are transferred as is. This includes ISO image (.BIN) files, cover letters and other files, and they can be synchronized to a directory in the IFS of node B.
 
 
 
@@ -25,6 +27,21 @@ Synopsis
 
 Parameters
 ----------
+
+
+     
+accept_hostkey
+  If \ :literal:`true`\ , adds the remote host key to the current user's known\_hosts file if it is not already present.
+
+  If \ :literal:`false`\  (default), the connection will be rejected if the remote host is not already in known\_hosts.
+
+  This is equivalent to the \ :literal:`accept\_hostkey`\  option in the \ :ref:`ansible.posix.synchronize <ansible_collections.ansible.posix.synchronize_module>`\  module.
+
+  Only takes effect on first connection to a host. Subsequent connections always validate against known\_hosts.
+
+
+  | **required**: false
+  | **type**: bool
 
 
      
@@ -84,7 +101,7 @@ src_list
 
   Evey src\_list element should be a dict. dict can contain 'src' and 'dest'. 'dest' is optional.
 
-  The src key is the path to the src, and must be absolute.
+  The src key is the path to the src on node A, and must be absolute.
 
   The dest key is the path on the destination host that will be synchronized from the source.
 
@@ -122,9 +139,11 @@ Notes
 -----
 
 .. note::
-   Need install paramiko package on target IBM i.
+   Need to install paramiko package on node A (the host running this module).
 
-   Make sure ssh passwordless login works from IBM i node A to IBM i node B.
+   The paramiko package on node A must be version 2.9.0 or later to authenticate with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1), which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
+
+   Make sure ssh passwordless login works from node A to IBM i node B.
 
    private\_key must be a rsa key in the legacy PEM private key format.
 

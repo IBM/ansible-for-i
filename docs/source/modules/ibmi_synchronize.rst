@@ -32,6 +32,17 @@ Parameters
 
 
      
+accept_hostkey
+  If \ :literal:`true`\ , adds the remote host key to the current user's known\_hosts file if it is not already present.
+
+  If \ :literal:`false`\  (default), the connection will be rejected if the remote host is not already in known\_hosts.
+
+
+  | **required**: false
+  | **type**: bool
+
+
+     
 dest
   Path on the destination host that will be synchronized from the source.
 
@@ -103,6 +114,10 @@ Notes
    ansible.cfg needs to specify interpreter\_python=/QOpenSys/pkgs/bin/python3 under [defaults] section.
 
    delegate\_to must be set to IBM i node A.
+
+   Need to install paramiko package on IBM i node A (the delegate\_to host).
+
+   The paramiko package on IBM i node A must be version 2.9.0 or later to authenticate with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1), which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
 
    Make sure ssh passwordless login works from IBM i node A to IBM i node B.
 

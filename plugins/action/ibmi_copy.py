@@ -8,13 +8,12 @@ import datetime
 
 from ansible.errors import AnsibleError, AnsibleActionFail
 from ansible.module_utils._text import to_text, to_native
-from ansible.module_utils.six import string_types
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
 from ansible.utils.hashing import checksum
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import ibmi_util
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 display = Display()
 
@@ -108,7 +107,7 @@ class ActionModule(ActionBase):
             elif src is None:
                 result['msg'] = "src is required."
             # validate dest are strings FIXME: use basic.py and module specs
-            elif not isinstance(src, string_types):
+            elif not isinstance(src, str):
                 result['msg'] = "Invalid type supplied for src option, it must be a string."
 
             if result.get('msg'):

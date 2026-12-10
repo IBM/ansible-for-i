@@ -37,7 +37,7 @@
         ignore_errors: true
 
       - name: Add public key
-        ansible.posix.authorized_key: user="{{ansible_ssh_user}}" key="{{ lookup('file', '../files/{{key_name}}.pub') }}"
+        ansible.posix.authorized_key: user="{{ansible_ssh_user}}" key="{{ lookup('file', '../files/' ~ key_name ~ '.pub') }}"
 
       - name: Create libraries
         ibm.power_ibmi.ibmi_cl_command:
@@ -88,7 +88,7 @@
       - name: Remove public key
         ansible.posix.authorized_key:
           user: "{{ansible_ssh_user}}"
-          key: "{{ lookup('file', '../files/{{key_name}}.pub') }}"
+          key: "{{ lookup('file', '../files/' ~ key_name ~ '.pub') }}"
           state: absent
 
       - name: Remove key files

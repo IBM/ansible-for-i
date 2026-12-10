@@ -10,6 +10,7 @@
     remote_user: "{{ansible_ssh_user}}"
     dest: '/qsys.lib/{{remote_temp_lib}}.lib/'
     private_key: '/tmp/{{key_name}}'
+    accept_hostkey: true
   delegate_to: '{{delegate_host}}'
   register: sync_result
 

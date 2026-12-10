@@ -40,7 +40,7 @@ options:
   database:
     description:
       - Specified database file name, e.g. '/tmp/testdb.sqlite3'
-    type: str
+    type: path
     default: '/etc/ibmi_ansible/fix_management/repo.sqlite3'
   parameters:
     description:
@@ -169,13 +169,23 @@ import re
 import json
 
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 single_ptf_table = 'single_ptf_info'
 ptf_group_image_table = 'ptf_group_image_info'
 download_status_table = 'download_status'
 
 
+# NOTE: single_ptf_info row format.  If the columns, or the way a row is populated,
+# change here, make the matching change in the other places that write single_ptf_info
+# rows (the two modules keep their own copy of the CREATE TABLE and INSERT; the roles
+# pass the row fields to this module):
+#   - plugins/modules/ibmi_download_fix_from_cloud.py         db_write_single_ptf_info()
+#       (sync *SAVF download, sync individual PTF *IMAGE download)
+#   - plugins/modules/ibmi_download_fix_from_cloud_status.py  write_single_ptf_info(),
+#       build_savf_ptf_info()  (async *SAVF download, on completion)
+#   - roles/fix_repo_extract_single_ptf_image_info            (async individual PTF *IMAGE)
+#   - roles/fix_repo_check_download_individual_ptfs           (ibmi_download_fix / SNDPTFORD)
 single_ptf_dict = {
     'id': 'INTEGER PRIMARY KEY AUTOINCREMENT',
     'ptf_id': 'CHAR(10)',
@@ -193,6 +203,15 @@ single_ptf_dict = {
 }
 
 
+# NOTE: ptf_group_image_info row format.  If the columns, or the way a row is populated
+# (including get_group_name_from_txt() and check_sum() readme/checksum handling), change
+# here, make the matching change in the other places that write ptf_group_image_info rows:
+#   - plugins/modules/ibmi_download_fix_from_cloud.py   db_write_ptf_group_info()
+#       (sync PTF group *IMAGE download; keeps its own CREATE TABLE, readme parsing and INSERT)
+#   - roles/fix_repo_extract_ptf_group_info             (async PTF group *IMAGE, and IBM i
+#       ibmi_download_fix, once the download is complete)
+#   - roles/fix_repo_download_add_ptf_group             (IBM i ibmi_download_fix, initial
+#       partial row with ptf_list, level and release_date)
 ptf_group_image_dict = {
     'id': 'INTEGER PRIMARY KEY AUTOINCREMENT',
     'order_id': 'VARCHAR(50)',
@@ -216,6 +235,9 @@ ptf_group_image_dict = {
 download_status_dict = {
     'id': 'INTEGER PRIMARY KEY AUTOINCREMENT',
     'download_status': 'CHAR(20)',
+    # order_id is CHAR(10) for traditional DB compatibility (non-cloud download).
+    # Widened dynamically to VARCHAR(100) by the cloud download module.
+    # SQLite text affinity ensures complete runtime compatibility across both paths.
     'order_id': 'CHAR(10)',
     'job_name': 'CHAR(30)',
     'file_path': 'TEXT',
@@ -226,25 +248,50 @@ download_status_dict = {
     'download_start_time': 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
     'download_end_time': 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
     'add_time': 'TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
+    # Origin of the download: 'cloud' (ibmi_download_fix_from_cloud) or the default
+    # 'fix_management' (IBM i ibmi_download_fix).  The cloud module adds this column by
+    # migration; declared here so tables created by this module carry it as well.
+    # NOTE: this module does not migrate existing tables (CREATE TABLE IF NOT EXISTS), so a
+    # download_status table created before this column was declared, and not yet touched by a
+    # cloud module, will not have it.  Callers must not write 'source' to download_status, and
+    # readers must tolerate its absence (e.g. .get('source') | default('fix_management', true)),
+    # unless the table is known to have been migrated.
+    'source': 'CHAR(20) DEFAULT "fix_management"',
 }
 
 
 required_params_enable_checksum = {
     'single_ptf': ['file_path', 'ptf_id', 'product'],
-    'ptf_group': ['file_path', 'ptf_group_number', 'ptf_group_level', 'release_date'],
+    # release_date is intentionally absent: it is not present in the downloaded
+    # .TXT file so check_sum() cannot derive it, and the column is nullable.
+    # Callers that have a real release_date (e.g. from ibmi_fix_group_check)
+    # may still pass it; check_sum() copies it if provided (line 439).
+    'ptf_group': ['file_path', 'ptf_group_number', 'ptf_group_level'],
     'download_status': ['order_id'],
 }
 
 
 required_params_disable_checksum = {
     'single_ptf': ['ptf_id', 'product'],
-    'ptf_group': ['ptf_group_number', 'ptf_group_level', 'release_date'],
+    'ptf_group': ['ptf_group_number', 'ptf_group_level'],
+    'download_status': ['order_id'],
+}
+
+# Constraints used for ON CONFLICT upsert keys and UNIQUE index creation.
+# These must match the actual UNIQUE constraint on each table.
+# NOTE: release_date is intentionally absent from 'ptf_group'.  SQLite treats
+# NULL as distinct from every other value (including NULL) in a UNIQUE index,
+# so including a nullable column like release_date breaks upsert — every insert
+# with release_date=NULL would create a new row rather than update the existing one.
+upsert_constraints = {
+    'single_ptf': ['ptf_id', 'product'],
+    'ptf_group': ['ptf_group_number', 'ptf_group_level'],
     'download_status': ['order_id'],
 }
 
 
 def get_constraints(_type):
-    return ','.join(required_params_disable_checksum.get(_type))
+    return ','.join(upsert_constraints.get(_type))
 
 
 def json2obj(json_str):
@@ -287,6 +334,10 @@ def get_group_name_from_txt(file_path):
     pattern_ptf = r'[A-Z]{2}\d{5}'
     pattern_group = r'(?P<group>[A-Z]{2}\d{5})\s+Level\s+(?P<level>\d+)'
     pattern_vrm = r'VERSION\s+(?P<v>\d+)\s+RELEASE\s+(?P<r>\d+)\.(?P<m>\d+)'
+    # Newer (cloud/EFD) readmes have no "VERSION n RELEASE n.n" text; the release is on
+    # the group's row of the PTF table instead:
+    #   SF99962   ORDERED   <<< Shipped >>>   SEL Lst    V7R6M0
+    pattern_vrm_sel = r'\bSEL\s+Lst\s+(?P<vrm>V\d+R\d+M\d+)'
 
     group_name = None
     group_level = -1
@@ -303,6 +354,10 @@ def get_group_name_from_txt(file_path):
             vrm_line = re.search(pattern_vrm, val)
             if vrm_line:
                 vrm = 'V' + vrm_line.group('v') + 'R' + vrm_line.group('r') + 'M' + vrm_line.group('m')
+            else:
+                vrm_line = re.search(pattern_vrm_sel, val)
+                if vrm_line:
+                    vrm = vrm_line.group('vrm')
         if group_name is None:
             ptf_line = re.search(pattern_group, val)
             if ptf_line:
@@ -339,7 +394,7 @@ def check_param(module, parameters, _type, checksum):
         group_item = parameter.copy()
         rc = 0
         for required_param in required_params:
-            if not parameter.get(required_param):
+            if parameter.get(required_param) is None:
                 rc = -1
                 group_item['msg'] = 'Required parameter [' + required_param + '] is missing in parameters'
                 break
@@ -655,7 +710,11 @@ def merge_param_before_upsert(_type, param_from_input, param_from_file):
         for fs_param in param_from_file:
             if (
                 (_type == 'ptf_group' and in_param.get('ptf_group_number') == fs_param.get('ptf_group_number') and
-                 int(in_param.get('ptf_group_level')) == int(fs_param.get('ptf_group_level')))
+                 # ptf_group_level 0 is a placeholder meaning "not yet known" (PTF groups start at
+                 # level 1, so 0 never occurs in practice).  Treat it as a wildcard so the merge
+                 # succeeds and the real level derived by check_sum() from the .TXT file overwrites it.
+                 (int(in_param.get('ptf_group_level') or 0) == 0 or
+                  int(in_param.get('ptf_group_level')) == int(fs_param.get('ptf_group_level'))))
                 or
                 (_type == 'single_ptf' and
                  in_param.get('ptf_id') == fs_param.get('ptf_id'))
@@ -721,7 +780,7 @@ def main():
         argument_spec=dict(
             action=dict(type='str', required=True),
             type=dict(type='str'),
-            database=dict(type='str', default='/etc/ibmi_ansible/fix_management/repo.sqlite3'),
+            database=dict(type='path', default='/etc/ibmi_ansible/fix_management/repo.sqlite3'),
             parameters=dict(type='list', elements='dict'),
             checksum=dict(type='bool', default=False),
         ),
@@ -745,7 +804,6 @@ def main():
         checksum=checksum,
         type=_type,
         parameters=parameters,
-        sqlite3Version=sqlite3.version,
         sqlite3Runtime=sqlite3.sqlite_version,
     )
 

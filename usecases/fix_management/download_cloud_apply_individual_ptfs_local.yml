@@ -72,7 +72,7 @@
 
     - name: Include check_ptf role to determine which ptfs need to apply
       ansible.builtin.include_role:
-        name: check_ptf
+        name: ibm.power_ibmi.check_ptf
       vars:
         check_ptf_list: "{{ ptf_download_list }}"
 
@@ -98,7 +98,7 @@
 
     - name: Sync and apply PTF(s) with role sync_apply_individual_ptfs_local
       ansible.builtin.include_role:
-        name: sync_apply_individual_ptfs_local
+        name: ibm.power_ibmi.sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
@@ -110,7 +110,7 @@
 
     - name: Include check_ptf role again to get the final applied result
       ansible.builtin.include_role:
-        name: check_ptf
+        name: ibm.power_ibmi.check_ptf
       vars:
         check_ptf_list: "{{ ptf_download_list }}"
 

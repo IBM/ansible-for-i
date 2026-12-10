@@ -59,10 +59,19 @@ options:
     description:
       - The operation for the fix, the options are as follows
       - load_and_apply will load the PTF and apply the PTF
-      - apply_only will only apply the PTF
+      - apply_only will only apply the already-loaded PTF via APYPTF.
+        Does not populate C(ptf_list) or C(ptf_not_on_system_list) in the result.
+        The post-apply query is skipped entirely because with the default
+        C(product_id=*ALL) and C(fix_list=[*ALL]) it would return every PTF on the
+        system, producing a JSON response possibly too large for the SSH transport channel.
+        If you need PTF status after applying, use a separate C(query) operation.
       - load_only will only load the PTF by LODPTF
       - remove will remove the PTF
-      - query will return the specific PTF status
+      - query will return the specific PTF status. When neither C(product_id) nor
+        C(fix_list) narrows the query (both are C(*ALL) or omitted), the query reads
+        every row in C(QSYS2.PTF_INFO) and may produce a response too large for the
+        SSH transport channel on systems with many PTFs. Supplying explicit PTF
+        identifiers in C(fix_list) when using C(query) will avoid this issue.
     choices: ['load_and_apply', 'apply_only', 'load_only', 'remove', 'query']
     type: str
     default: 'load_and_apply'
@@ -88,6 +97,16 @@ options:
     type: str
 notes:
    - Ansible hosts file need to specify ansible_python_interpreter=/QOpenSys/pkgs/bin/python3(or python2)
+   - For C(apply_only), C(ptf_list) and C(ptf_not_on_system_list) are always returned
+     as empty lists. The post-apply C(QSYS2.PTF_INFO) query is unconditionally skipped
+     to prevent a possible SSH channel buffer overflow when C(product_id) and C(fix_list) are
+     both C(*ALL) (the defaults for that operation). Use a subsequent C(query) call if
+     post-apply PTF status is required.
+   - For C(query) with C(fix_list=['*ALL']) and no C(product_id) (or
+     C(product_id='*ALL')), the module queries all rows in C(QSYS2.PTF_INFO) with no
+     filter. On systems with many PTFs this can exceed the SSH channel buffer and cause
+     a deserialization failure. Providing explicit PTF identifiers in C(fix_list)
+     when using C(query) will avoid the issue.
 seealso:
   - module: ibm.power_ibmi.ibmi_fix_imgclg
 
@@ -201,14 +220,21 @@ stderr_lines:
     ]
     returned: When error occurs.
 ptf_not_on_system_list:
-    description: The PTF list contains the ones that are not on the system.
+    description: The PTF identifiers requested but not found on the system.
+                 Always an empty list for apply_only (post-apply query is skipped).
     type: list
     sample: [
         "MF98212"
     ]
-    returned: When use option query.
+    returned: When rc is zero. Always empty for apply_only.
 ptf_list:
-    description: The PTF list returned by the query option.
+    description: >
+        The PTF detail records returned by the post-operation QSYS2.PTF_INFO query.
+        Populated for query, load_and_apply, load_only, and remove.
+        Always an empty list for apply_only: the post-apply query is unconditionally
+        skipped to prevent an SSH channel buffer overflow that may occur when product_id
+        and fix_list are both *ALL (their defaults for that operation).
+        Use a separate query operation if post-apply PTF status is needed.
     type: list
     sample: [
         {
@@ -238,9 +264,9 @@ ptf_list:
             "PTF_TEMPORARY_APPLY_TIMESTAMP": null
         }
     ]
-    returned: When use option query.
+    returned: When rc is zero. Always empty for apply_only.
 requisite_ptf_list:
-    description: The PTF list contains the requiste PTF of the PTF being applied.
+    description: The PTF list contains the requisite PTFs of the PTF being applied.
     type: list
     sample: [
         {
@@ -255,12 +281,12 @@ requisite_ptf_list:
     returned: When use option apply_only.
 load_fail_dict:
     description: The PTF list contains the PTFs which failed to be loaded and the reason.
-                 When PTF list which should be loaded is *ALL, the result is empty.
+                 When the PTF list to be loaded is *ALL, the result is empty.
     type: list
     sample: [
         {"SI73543": "OPTION_NOT_INSTALLED"}
     ]
-    returned: When use option apply_only or load_and_apply.
+    returned: When use option load_and_apply or load_only.
 '''
 
 HAS_ITOOLKIT = True
@@ -270,7 +296,7 @@ from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import db2i_tools
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import ibmi_module as imodule
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 IBMi_COMMAND_RC_SUCCESS = 0
 IBMi_COMMAND_RC_UNEXPECTED = 999
@@ -479,7 +505,15 @@ def main():
                                   temp_or_perm=temp_or_perm, delayed_option=delayed_option)
 
     # return the status of the ptf
-    if ptf_list_to_select is not None:
+    # For apply_only, skip the post-operation query entirely: with product_id="*ALL" and the
+    # default fix_list=["*ALL"], return_fix_information queries every PTF on the system, which
+    # produces a JSON response too large for the SSH channel on systems with many PTFs.
+    # apply_only callers (apply_all_loaded_ptfs role) do not use ptf_list in the result.
+    if operation == 'apply_only':
+        ptf_list = []
+        query_err = None
+        ptf_not_on_system = []
+    elif ptf_list_to_select is not None:
         ptf_list, query_err, ptf_not_on_system = return_fix_information(db_conn, product_id, ptf_list_to_select)
     else:
         module.fail_json(msg="PTF list contains no PTF.")

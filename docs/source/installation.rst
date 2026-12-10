@@ -39,12 +39,13 @@ In order to use this Ansible collection at the latest release levels, you must h
     - The official Python website: https://www.python.org/downloads/
     - The unofficial Python version manager: https://github.com/pyenv/pyenv
 
-**Ansible core v2.16 to v2.19**
+**Ansible core v2.16 to v2.20**
 
     - Ansible core v2.16 requires Python 3.10+ on the Ansible control node.
     - Ansible core v2.17 requires Python 3.10+ on the Ansible control node.
     - Ansible core v2.18 requires Python 3.11+ on the Ansible control node.
     - Ansible core v2.19 requires Python 3.11+ on the Ansible control node.
+    - Ansible core v2.20 requires Python 3.12+ on the Ansible control node.
 
 Users of Ansible core 2.15 should remain at collection release 3.2.0 due to changes with the ibmi_reboot module that support the latest Ansible core versions.
 
@@ -67,9 +68,9 @@ In order to use this Ansible collection at the latest release levels, you must h
 
     This level of python is provided through the IBM i Open Source Software packages.
 
-**Ansible core v2.18 to v2.19**
+**Ansible core v2.18 to v2.20**
 
-    - Ansible core v2.18 and v2.19 require Python 3.13 on the Ansible control node.
+    - Ansible core v2.18 to v2.20 is compatible with Python 3.13 on the Ansible control node.
 
 Users of Ansible core 2.15 should remain at collection release 3.2.0 due to changes in the ibmi_reboot module that support the latest Ansible core versions.
 
@@ -220,7 +221,7 @@ c. Or add to ``~/.profile`` permanently:
 
        # Check Ansible version
        ansible --version
-       # Should show: ansible [core 2.18.x] or ansible [core 2.19.x]
+       # Should show: ansible [core 2.18.x] or similar
 
        # Verify locale is set correctly
        echo $LANG
@@ -260,7 +261,7 @@ After completing all installation steps, verify your environment is correctly co
 
     # 5. Check Ansible
     ansible --version
-    # Should show ansible-core 2.18.x or 2.19.x with Python 3.13
+    # Should show ansible-core 2.18.x to 2.20.x with Python 3.13
 
     # 6. Check YUM
     yum --version
@@ -318,9 +319,10 @@ Before IBM i systems can be managed-nodes of Ansible, a few dependencies have to
 
 1. 5733SC1 and 5770DG1 are license programs, you can download them at https://www-304.ibm.com/servers/eserver/ess/index.wss.
 
-2. python3, python3-itoolkit, ibm-iaccess, and python3-pyodbc are open source packages. There are a few ways to install these packages and you could choose from one of them.
+2. python3, python3-itoolkit, ibm-iaccess, and python3-pyodbc are open source packages. There are a few ways to install these packages and you should choose from one of them.
    To ensure a specific Python level, e.g., Python 3.9 or Python 3.13, that is compatible with the version of Ansible core on the control node,
    the python package prefix should instead specify the full Python level, e.g., python39 or python3.13 instead of python3, for installation.
+   Similarly, if using python3.13, then you would use packages python3.13-itoolkit and python3.13-pyodbc with full python level.
 
 **Installing YUM on IBM i (Required First Step)**
 

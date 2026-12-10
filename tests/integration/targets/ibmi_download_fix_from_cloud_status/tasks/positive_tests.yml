@@ -1,0 +1,1031 @@
+---
+# Positive test cases for ibmi_download_fix_from_cloud_status module
+# (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# Execute/skip list usage:
+#   tc_execute: optional list of TC IDs to run  (e.g. ['STPCT01','STPCT03']) — only those TCs run
+#   tc_skip:    optional list of TC IDs to skip (e.g. ['STPCT09']) — everything else runs
+#   If neither variable is defined, all TCs run (default behaviour).
+#
+# TC dependency notes:
+#   STPCT01  No pending records → no-op — offline, instant
+#   STPCT02  DOWNLOADING→DOWNLOADED *SAVF via transaction_list — offline, fast
+#   STPCT03  DOWNLOADING→DOWNLOADED *SAVF via DB scan (no transaction_list) — offline, fast
+#   STPCT04  DOWNLOADING→DOWNLOADED *SAVF with requisite (SJ11231+SJ11230) — offline, fast
+#   STPCT05  PREPARING with unexpired process_time — Pass A skipped — offline, instant
+#   STPCT06  Already-DOWNLOADED row returned as-is — offline, instant
+#   STPCT07  Already-FAILED row returned as-is — offline, instant
+#   STPCT08  Batch still in progress (sentinel not yet written) — offline, instant
+#   STPCT09  PREPARING→DOWNLOADING *IMAGE Pass A + full completion poll — ONLINE, LONG
+#
+# STPCT01–STPCT08 are offline: each TC seeds the SQLite DB and sentinel/XML files
+#   manually, then calls the module and verifies the outcome.  No EFD API calls are made.
+# STPCT09 is online and long-running: it calls the live EFD API via
+#   ibmi_download_fix_from_cloud and then polls ibmi_download_fix_from_cloud_status
+#   until the image download completes, verifying the .BIN file on disk.
+#   Exclude from BAT; run in overnight CI or manually.
+#
+# Fake .dd.xml files used in offline tests match the real EFD XML structure:
+#   root element:  sdd-dd:DeploymentDescriptor
+#   parsed element: {http://docs.oasis-open.org/sdd/ns/deploymentDescriptor}InstallableUnit
+#   within Identity: softwareID attribute → product
+#                    sdd-common:Name text  → "PTFID SAVF" (.split()[0] → ptf_id)
+#                    sdd-common:Version text → release
+#
+# Each TC defines its own directory (test_download_dir_stpctNN) and database
+# (test_db_stpctNN) derived from the global bases set below.  All TCs clean up
+# after themselves and are independent of each other.
+#
+
+- name: Set test variables for status positive tests
+  ansible.builtin.set_fact:
+    test_ptf_id: "SJ08667"       # Small PTF for 7.6 release (no co-requisites)
+    test_ptf_with_coreq: "SJ11231"  # PTF that has a co-requisite — used by STPCT04
+    test_coreq_ptf: "SJ11230"       # Co-requisite of SJ11231
+    test_group_ptf_id: "SF99960"
+    test_download_dir: "/tmp/ansible_test_status_download_{{ ansible_date_time.epoch }}"
+    test_db_base: "/tmp/ansible_test_status_{{ ansible_date_time.epoch }}"
+    # test_credentials is derived from ibmi_facts in main.yml
+
+# ─── STPCT01 ──────────────────────────────────────────────────────────────────
+- name: STPCT01 - No pending records — module returns empty status_list
+  when: (tc_execute is not defined or 'STPCT01' in tc_execute) and 'STPCT01' not in (tc_skip | default([]))
+  block:
+    - name: STPCT01 set database path
+      ansible.builtin.set_fact:
+        test_db_stpct01: "{{ test_db_base }}_stpct01.sqlite3"
+
+    - name: STPCT01 create empty database (no cloud rows)
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct01 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20));"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT01 call status module against empty DB
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct01 }}"
+      register: no_pending_result
+      delegate_to: localhost
+
+    - name: STPCT01 assert no-op result
+      ansible.builtin.assert:
+        that:
+          - no_pending_result is defined
+          - no_pending_result.status_list is defined
+          - no_pending_result.status_list | length == 0
+          - no_pending_result.changed == false
+          - no_pending_result.msg is defined
+          - "'No pending' in no_pending_result.msg"
+        fail_msg: "No-pending-records case should return empty status_list and changed=false"
+        success_msg: "No-pending-records case correctly returned empty status_list"
+
+    - name: STPCT01 display result
+      ansible.builtin.debug:
+        var: no_pending_result
+
+  always:
+    - name: STPCT01 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct01 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT02 ──────────────────────────────────────────────────────────────────
+- name: STPCT02 - DOWNLOADING→DOWNLOADED *SAVF via transaction_list (Pass B offline)
+  # Seeds the DB with a DOWNLOADING *SAVF row + a completed batch sentinel, then
+  # calls the status module via transaction_list and verifies the DB transitions to
+  # DOWNLOADED and that Q*.FILE / Q*.MBR symlinks and single_ptf_info are created.
+  when: (tc_execute is not defined or 'STPCT02' in tc_execute) and 'STPCT02' not in (tc_skip | default([]))
+  block:
+    - name: STPCT02 set directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_stpct02: "{{ test_download_dir }}_stpct02"
+        test_db_stpct02: "{{ test_db_base }}_stpct02.sqlite3"
+        test_txn_stpct02: "TEST_TXN_STPCT02"
+
+    - name: STPCT02 create download directory and _meta subdirectory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct02 }}/_meta"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+
+    - name: STPCT02 create fake .savf file
+      ansible.builtin.copy:
+        content: "fake savf content"
+        dest: "{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.savf"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT02 create fake .txt cover letter file
+      ansible.builtin.copy:
+        content: "fake cover letter"
+        dest: "{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.50.txt"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT02 create fake .xml descriptor matching real EFD structure
+      # build_savf_ptf_info() looks for:
+      #   {.../deploymentDescriptor}InstallableUnit →
+      #   {.../deploymentDescriptor}Identity[@softwareID] → product
+      #   {.../common}Name text ".split()[0]"             → ptf_id
+      #   {.../common}Version text                        → release
+      ansible.builtin.copy:
+        content: |
+          <?xml version="1.0" encoding="ASCII"?>
+          <sdd-dd:DeploymentDescriptor
+              xmlns:sdd-common="http://docs.oasis-open.org/sdd/ns/common"
+              xmlns:sdd-dd="http://docs.oasis-open.org/sdd/ns/deploymentDescriptor"
+              schemaVersion="1.0">
+            <sdd-dd:InstallableUnit id="ID001" targetResourceRef="ID002">
+              <sdd-dd:Identity softwareID="5770SS1">
+                <sdd-common:Name>{{ test_ptf_id }} SAVF</sdd-common:Name>
+                <sdd-common:Version>V7R6M0</sdd-common:Version>
+              </sdd-dd:Identity>
+            </sdd-dd:InstallableUnit>
+          </sdd-dd:DeploymentDescriptor>
+        dest: "{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.dd.xml"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT02 set batch sentinel base path
+      ansible.builtin.set_fact:
+        test_sentinel_stpct02: "{{ test_download_dir_stpct02 }}/_meta/batch_{{ test_txn_stpct02 }}"
+
+    - name: STPCT02 write batch .done sentinel (simulates completed background download)
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ test_sentinel_stpct02 }}.done"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT02 seed DB with DOWNLOADING *SAVF row
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct02 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            description TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number, download_url)
+           VALUES (
+             '{{ test_txn_stpct02 }}',
+             'DOWNLOADING',
+             'cloud',
+             '{{ test_download_dir_stpct02 }}/',
+             '{{ test_ptf_id }}',
+             '{\"files\":[
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.savf\",
+                \"dest\":\"{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.savf\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.50.txt\",
+                \"dest\":\"{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.50.txt\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.dd.xml\",
+                \"dest\":\"{{ test_download_dir_stpct02 }}/{{ test_ptf_id }}.dd.xml\",
+                \"size\":0}],
+              \"batch_sentinel\":\"{{ test_sentinel_stpct02 }}\",
+              \"delivery_format\":\"*SAVF\"}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT02 call status module via transaction_list
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct02 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct02 }}"
+      register: savf_complete_result
+      delegate_to: localhost
+
+    - name: STPCT02 assert status_list shows DOWNLOADED
+      ansible.builtin.assert:
+        that:
+          - savf_complete_result.status_list | length == 1
+          - savf_complete_result.status_list[0].download_status == 'DOWNLOADED'
+          - savf_complete_result.changed == true
+        fail_msg: "Pass B should have transitioned *SAVF DOWNLOADING→DOWNLOADED"
+        success_msg: "Pass B correctly transitioned *SAVF to DOWNLOADED"
+
+    - name: STPCT02 assert DB record updated to DOWNLOADED
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct02 }}
+          "SELECT download_status FROM download_status WHERE order_id='{{ test_txn_stpct02 }}';"
+      register: db_check_stpct02
+      delegate_to: localhost
+      changed_when: false
+
+    - name: STPCT02 assert DB is DOWNLOADED
+      ansible.builtin.assert:
+        that:
+          - db_check_stpct02.stdout | trim == 'DOWNLOADED'
+        fail_msg: "DB should be DOWNLOADED, got: {{ db_check_stpct02.stdout | trim }}"
+        success_msg: "DB correctly updated to DOWNLOADED"
+
+    - name: STPCT02 assert Q*.FILE symlink was created
+      ansible.builtin.stat:
+        path: "{{ test_download_dir_stpct02 }}/Q{{ test_ptf_id }}.FILE"
+      register: file_link_stpct02
+      delegate_to: localhost
+
+    - name: STPCT02 assert Q*.FILE symlink exists
+      ansible.builtin.assert:
+        that:
+          - file_link_stpct02.stat.exists
+          - file_link_stpct02.stat.islnk
+        fail_msg: "Q{{ test_ptf_id }}.FILE symlink should have been created"
+        success_msg: "Q{{ test_ptf_id }}.FILE symlink created"
+
+    - name: STPCT02 assert Q*.MBR symlink was created
+      ansible.builtin.stat:
+        path: "{{ test_download_dir_stpct02 }}/Q{{ test_ptf_id }}.MBR"
+      register: mbr_link_stpct02
+      delegate_to: localhost
+
+    - name: STPCT02 assert Q*.MBR symlink exists
+      ansible.builtin.assert:
+        that:
+          - mbr_link_stpct02.stat.exists
+          - mbr_link_stpct02.stat.islnk
+        fail_msg: "Q{{ test_ptf_id }}.MBR symlink should have been created"
+        success_msg: "Q{{ test_ptf_id }}.MBR symlink created"
+
+    - name: STPCT02 assert single_ptf_info record written
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct02 }}
+          "SELECT COUNT(*) FROM single_ptf_info
+           WHERE ptf_id='{{ test_ptf_id }}' AND source='cloud';"
+      register: ptf_info_stpct02
+      delegate_to: localhost
+      changed_when: false
+
+    - name: STPCT02 assert at least one single_ptf_info row
+      ansible.builtin.assert:
+        that:
+          - ptf_info_stpct02.stdout | trim | int >= 1
+        fail_msg: "single_ptf_info should have a row for {{ test_ptf_id }}, got {{ ptf_info_stpct02.stdout | trim }}"
+        success_msg: "single_ptf_info record exists for {{ test_ptf_id }}"
+
+    - name: STPCT02 display result
+      ansible.builtin.debug:
+        var: savf_complete_result
+
+  always:
+    - name: STPCT02 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct02 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STPCT02 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct02 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT03 ──────────────────────────────────────────────────────────────────
+- name: STPCT03 - DOWNLOADING→DOWNLOADED *SAVF via DB scan (no transaction_list)
+  # Same as STPCT02 but calls the module without transaction_list, exercising the
+  # DB-scan path (db_get_pending) rather than the explicit transaction_list path.
+  when: (tc_execute is not defined or 'STPCT03' in tc_execute) and 'STPCT03' not in (tc_skip | default([]))
+  block:
+    - name: STPCT03 set directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_stpct03: "{{ test_download_dir }}_stpct03"
+        test_db_stpct03: "{{ test_db_base }}_stpct03.sqlite3"
+        test_txn_stpct03: "TEST_TXN_STPCT03"
+
+    - name: STPCT03 create download directory and _meta subdirectory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct03 }}/_meta"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+
+    - name: STPCT03 create fake .savf file
+      ansible.builtin.copy:
+        content: "fake savf content"
+        dest: "{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.savf"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT03 create fake .txt cover letter file
+      ansible.builtin.copy:
+        content: "fake cover letter"
+        dest: "{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.50.txt"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT03 create fake .xml descriptor
+      ansible.builtin.copy:
+        content: |
+          <?xml version="1.0" encoding="ASCII"?>
+          <sdd-dd:DeploymentDescriptor
+              xmlns:sdd-common="http://docs.oasis-open.org/sdd/ns/common"
+              xmlns:sdd-dd="http://docs.oasis-open.org/sdd/ns/deploymentDescriptor"
+              schemaVersion="1.0">
+            <sdd-dd:InstallableUnit id="ID001" targetResourceRef="ID002">
+              <sdd-dd:Identity softwareID="5770SS1">
+                <sdd-common:Name>{{ test_ptf_id }} SAVF</sdd-common:Name>
+                <sdd-common:Version>V7R6M0</sdd-common:Version>
+              </sdd-dd:Identity>
+            </sdd-dd:InstallableUnit>
+          </sdd-dd:DeploymentDescriptor>
+        dest: "{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.dd.xml"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT03 set sentinel base path
+      ansible.builtin.set_fact:
+        test_sentinel_stpct03: "{{ test_download_dir_stpct03 }}/_meta/batch_{{ test_txn_stpct03 }}"
+
+    - name: STPCT03 write batch .done sentinel
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ test_sentinel_stpct03 }}.done"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT03 seed DB with DOWNLOADING *SAVF row
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct03 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            description TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number, download_url)
+           VALUES (
+             '{{ test_txn_stpct03 }}',
+             'DOWNLOADING',
+             'cloud',
+             '{{ test_download_dir_stpct03 }}/',
+             '{{ test_ptf_id }}',
+             '{\"files\":[
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.savf\",
+                \"dest\":\"{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.savf\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.50.txt\",
+                \"dest\":\"{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.50.txt\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.dd.xml\",
+                \"dest\":\"{{ test_download_dir_stpct03 }}/{{ test_ptf_id }}.dd.xml\",
+                \"size\":0}],
+              \"batch_sentinel\":\"{{ test_sentinel_stpct03 }}\",
+              \"delivery_format\":\"*SAVF\"}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT03 call status module without transaction_list (DB-scan path)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct03 }}"
+      register: db_scan_result
+      delegate_to: localhost
+
+    - name: STPCT03 assert DB-scan path found and completed the row
+      ansible.builtin.assert:
+        that:
+          - db_scan_result.status_list | length == 1
+          - db_scan_result.status_list[0].download_status == 'DOWNLOADED'
+          - db_scan_result.status_list[0].efd_transaction_id == test_txn_stpct03
+          - db_scan_result.changed == true
+        fail_msg: "DB-scan path should have found and completed the DOWNLOADING row"
+        success_msg: "DB-scan path correctly found and completed the DOWNLOADING row"
+
+    - name: STPCT03 display result
+      ansible.builtin.debug:
+        var: db_scan_result
+
+  always:
+    - name: STPCT03 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct03 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STPCT03 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct03 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT04 ──────────────────────────────────────────────────────────────────
+- name: STPCT04 - DOWNLOADING→DOWNLOADED *SAVF with requisite — single_ptf_info count
+  # Uses SJ11231 (primary) + SJ11230 (co-requisite) to verify that single_ptf_info
+  # receives one row per PTF when include_requisites=true (design doc §15 item 22).
+  # Files are faked offline — no live download needed.
+  when: (tc_execute is not defined or 'STPCT04' in tc_execute) and 'STPCT04' not in (tc_skip | default([]))
+  block:
+    - name: STPCT04 set directory, database path, transaction ID, and PTF name aliases
+      ansible.builtin.set_fact:
+        test_download_dir_stpct04: "{{ test_download_dir }}_stpct04"
+        test_db_stpct04: "{{ test_db_base }}_stpct04.sqlite3"
+        test_txn_stpct04: "TEST_TXN_STPCT04"
+        test_primary_ptf: "{{ test_ptf_with_coreq }}"
+
+    - name: STPCT04 create download directory and _meta subdirectory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct04 }}/_meta"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+
+    - name: STPCT04 create primary .savf file
+      ansible.builtin.copy:
+        content: "fake primary savf"
+        dest: "{{ test_download_dir_stpct04 }}/{{ test_primary_ptf }}.savf"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT04 create primary .xml descriptor
+      ansible.builtin.copy:
+        content: |
+          <?xml version="1.0" encoding="ASCII"?>
+          <sdd-dd:DeploymentDescriptor
+              xmlns:sdd-common="http://docs.oasis-open.org/sdd/ns/common"
+              xmlns:sdd-dd="http://docs.oasis-open.org/sdd/ns/deploymentDescriptor"
+              schemaVersion="1.0">
+            <sdd-dd:InstallableUnit id="ID001" targetResourceRef="ID002">
+              <sdd-dd:Identity softwareID="5770SS1">
+                <sdd-common:Name>{{ test_primary_ptf }} SAVF</sdd-common:Name>
+                <sdd-common:Version>V7R6M0</sdd-common:Version>
+              </sdd-dd:Identity>
+            </sdd-dd:InstallableUnit>
+          </sdd-dd:DeploymentDescriptor>
+        dest: "{{ test_download_dir_stpct04 }}/{{ test_primary_ptf }}.dd.xml"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT04 create co-requisite .savf file
+      ansible.builtin.copy:
+        content: "fake coreq savf"
+        dest: "{{ test_download_dir_stpct04 }}/{{ test_coreq_ptf }}.savf"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT04 create co-requisite .xml descriptor
+      ansible.builtin.copy:
+        content: |
+          <?xml version="1.0" encoding="ASCII"?>
+          <sdd-dd:DeploymentDescriptor
+              xmlns:sdd-common="http://docs.oasis-open.org/sdd/ns/common"
+              xmlns:sdd-dd="http://docs.oasis-open.org/sdd/ns/deploymentDescriptor"
+              schemaVersion="1.0">
+            <sdd-dd:InstallableUnit id="ID003" targetResourceRef="ID004">
+              <sdd-dd:Identity softwareID="5770SS1">
+                <sdd-common:Name>{{ test_coreq_ptf }} SAVF</sdd-common:Name>
+                <sdd-common:Version>V7R6M0</sdd-common:Version>
+              </sdd-dd:Identity>
+            </sdd-dd:InstallableUnit>
+          </sdd-dd:DeploymentDescriptor>
+        dest: "{{ test_download_dir_stpct04 }}/{{ test_coreq_ptf }}.dd.xml"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT04 set sentinel base path
+      ansible.builtin.set_fact:
+        test_sentinel_stpct04: "{{ test_download_dir_stpct04 }}/_meta/batch_{{ test_txn_stpct04 }}"
+
+    - name: STPCT04 write batch .done sentinel
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ test_sentinel_stpct04 }}.done"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: STPCT04 seed DB with DOWNLOADING row (primary + co-req in download_url)
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct04 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            description TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number, download_url)
+           VALUES (
+             '{{ test_txn_stpct04 }}',
+             'DOWNLOADING',
+             'cloud',
+             '{{ test_download_dir_stpct04 }}/',
+             '{{ test_primary_ptf }}',
+             '{\"files\":[
+               {\"url\":\"https://example.com/{{ test_primary_ptf }}.savf\",
+                \"dest\":\"{{ test_download_dir_stpct04 }}/{{ test_primary_ptf }}.savf\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_primary_ptf }}.dd.xml\",
+                \"dest\":\"{{ test_download_dir_stpct04 }}/{{ test_primary_ptf }}.dd.xml\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_coreq_ptf }}.savf\",
+                \"dest\":\"{{ test_download_dir_stpct04 }}/{{ test_coreq_ptf }}.savf\",
+                \"size\":0},
+               {\"url\":\"https://example.com/{{ test_coreq_ptf }}.dd.xml\",
+                \"dest\":\"{{ test_download_dir_stpct04 }}/{{ test_coreq_ptf }}.dd.xml\",
+                \"size\":0}],
+              \"batch_sentinel\":\"{{ test_sentinel_stpct04 }}\",
+              \"delivery_format\":\"*SAVF\"}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT04 call status module
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct04 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct04 }}"
+      register: req_complete_result
+      delegate_to: localhost
+
+    - name: STPCT04 assert transitioned to DOWNLOADED
+      ansible.builtin.assert:
+        that:
+          - req_complete_result.status_list[0].download_status == 'DOWNLOADED'
+          - req_complete_result.changed == true
+        fail_msg: "DOWNLOADING row should have transitioned to DOWNLOADED"
+        success_msg: "Row transitioned to DOWNLOADED"
+
+    - name: STPCT04 assert single_ptf_info has one row per PTF (primary + co-req)
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct04 }}
+          "SELECT COUNT(*) FROM single_ptf_info WHERE source='cloud';"
+      register: ptf_info_count_stpct04
+      delegate_to: localhost
+      changed_when: false
+
+    - name: STPCT04 assert two single_ptf_info rows
+      ansible.builtin.assert:
+        that:
+          - ptf_info_count_stpct04.stdout | trim | int == 2
+        fail_msg: >
+          single_ptf_info should have 2 rows ({{ test_primary_ptf }} + {{ test_coreq_ptf }}),
+          got {{ ptf_info_count_stpct04.stdout | trim }}
+        success_msg: >
+          single_ptf_info has 2 rows — one each for {{ test_primary_ptf }} and {{ test_coreq_ptf }}
+
+    - name: STPCT04 display result
+      ansible.builtin.debug:
+        var: req_complete_result
+
+  always:
+    - name: STPCT04 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct04 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STPCT04 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct04 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT05 ──────────────────────────────────────────────────────────────────
+- name: STPCT05 - PREPARING with unexpired process_time — Pass A skipped
+  # Seeds a PREPARING row whose process_time window has not elapsed (1 hour from now),
+  # then verifies the module skips Pass A and leaves the record in PREPARING without
+  # making any EFD API calls.
+  when: (tc_execute is not defined or 'STPCT05' in tc_execute) and 'STPCT05' not in (tc_skip | default([]))
+  block:
+    - name: STPCT05 set database path
+      ansible.builtin.set_fact:
+        test_db_stpct05: "{{ test_db_base }}_stpct05.sqlite3"
+        test_txn_stpct05: "TEST_TXN_STPCT05"
+
+    - name: STPCT05 seed DB with PREPARING row whose process_time has not elapsed
+      # process_time=3600 (1 hour) with download_start_time=now means the window
+      # hasn't elapsed, so Pass A should be skipped entirely.
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct05 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            process_time INTEGER DEFAULT 0,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number,
+            process_time, download_start_time)
+           VALUES (
+             '{{ test_txn_stpct05 }}',
+             'PREPARING',
+             'cloud',
+             '/tmp/stpct05_fake/',
+             '{{ test_ptf_id }}',
+             3600,
+             CURRENT_TIMESTAMP
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT05 call status module
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct05 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct05 }}"
+      register: skip_pass_a_result
+      delegate_to: localhost
+
+    - name: STPCT05 assert record remains PREPARING and changed=false
+      ansible.builtin.assert:
+        that:
+          - skip_pass_a_result.status_list | length == 1
+          - skip_pass_a_result.status_list[0].download_status == 'PREPARING'
+          - skip_pass_a_result.changed == false
+          - "'not elapsed' in skip_pass_a_result.msg"
+        fail_msg: "Pass A should have been skipped — record should remain PREPARING with 'not elapsed' in msg"
+        success_msg: "Pass A correctly skipped for unexpired process_time"
+
+    - name: STPCT05 display result
+      ansible.builtin.debug:
+        var: skip_pass_a_result
+
+  always:
+    - name: STPCT05 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct05 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT06 ──────────────────────────────────────────────────────────────────
+- name: STPCT06 - Already-DOWNLOADED row returned as-is (no change)
+  when: (tc_execute is not defined or 'STPCT06' in tc_execute) and 'STPCT06' not in (tc_skip | default([]))
+  block:
+    - name: STPCT06 set database path
+      ansible.builtin.set_fact:
+        test_db_stpct06: "{{ test_db_base }}_stpct06.sqlite3"
+        test_txn_stpct06: "TEST_TXN_STPCT06"
+
+    - name: STPCT06 seed DB with a DOWNLOADED row
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct06 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number)
+           VALUES (
+             '{{ test_txn_stpct06 }}', 'DOWNLOADED', 'cloud',
+             '/tmp/already_done/', '{{ test_ptf_id }}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT06 call status module
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct06 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct06 }}"
+      register: already_done_result
+      delegate_to: localhost
+
+    - name: STPCT06 assert record returned unchanged
+      ansible.builtin.assert:
+        that:
+          - already_done_result.status_list | length == 1
+          - already_done_result.status_list[0].download_status == 'DOWNLOADED'
+          - already_done_result.changed == false
+        fail_msg: "DOWNLOADED row should be returned as-is with changed=false"
+        success_msg: "DOWNLOADED row correctly returned unchanged"
+
+    - name: STPCT06 display result
+      ansible.builtin.debug:
+        var: already_done_result
+
+  always:
+    - name: STPCT06 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct06 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT07 ──────────────────────────────────────────────────────────────────
+- name: STPCT07 - Already-FAILED row returned as-is (no change)
+  when: (tc_execute is not defined or 'STPCT07' in tc_execute) and 'STPCT07' not in (tc_skip | default([]))
+  block:
+    - name: STPCT07 set database path
+      ansible.builtin.set_fact:
+        test_db_stpct07: "{{ test_db_base }}_stpct07.sqlite3"
+        test_txn_stpct07: "TEST_TXN_STPCT07"
+
+    - name: STPCT07 seed DB with a FAILED row
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct07 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number)
+           VALUES (
+             '{{ test_txn_stpct07 }}', 'FAILED', 'cloud',
+             '/tmp/failed_download/', '{{ test_ptf_id }}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT07 call status module
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct07 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct07 }}"
+      register: already_failed_result
+      delegate_to: localhost
+
+    - name: STPCT07 assert record returned unchanged
+      ansible.builtin.assert:
+        that:
+          - already_failed_result.status_list | length == 1
+          - already_failed_result.status_list[0].download_status == 'FAILED'
+          - already_failed_result.changed == false
+        fail_msg: "FAILED row should be returned as-is with changed=false"
+        success_msg: "FAILED row correctly returned unchanged"
+
+    - name: STPCT07 display result
+      ansible.builtin.debug:
+        var: already_failed_result
+
+  always:
+    - name: STPCT07 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct07 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT08 ──────────────────────────────────────────────────────────────────
+- name: STPCT08 - Batch still in progress — DOWNLOADING reported, changed=false
+  # Seeds a DOWNLOADING row whose batch sentinel has NOT been written yet,
+  # simulating a download still in flight.
+  when: (tc_execute is not defined or 'STPCT08' in tc_execute) and 'STPCT08' not in (tc_skip | default([]))
+  block:
+    - name: STPCT08 set directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_stpct08: "{{ test_download_dir }}_stpct08"
+        test_db_stpct08: "{{ test_db_base }}_stpct08.sqlite3"
+        test_txn_stpct08: "TEST_TXN_STPCT08"
+
+    - name: STPCT08 create download directory and _meta subdirectory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct08 }}/_meta"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+
+    - name: STPCT08 set sentinel base path (do NOT write sentinel files)
+      ansible.builtin.set_fact:
+        test_sentinel_stpct08: "{{ test_download_dir_stpct08 }}/_meta/batch_{{ test_txn_stpct08 }}"
+
+    - name: STPCT08 seed DB with DOWNLOADING row (no sentinel written yet)
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct08 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY AUTOINCREMENT, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20) DEFAULT 'cloud',
+            file_path TEXT, ptf_group_number CHAR(10), download_url TEXT,
+            download_start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            download_end_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT download_status_idx UNIQUE (order_id));
+           INSERT OR REPLACE INTO download_status
+           (order_id, download_status, source, file_path, ptf_group_number, download_url)
+           VALUES (
+             '{{ test_txn_stpct08 }}',
+             'DOWNLOADING',
+             'cloud',
+             '{{ test_download_dir_stpct08 }}/',
+             '{{ test_ptf_id }}',
+             '{\"files\":[
+               {\"url\":\"https://example.com/{{ test_ptf_id }}.savf\",
+                \"dest\":\"{{ test_download_dir_stpct08 }}/{{ test_ptf_id }}.savf\",
+                \"size\":0}],
+              \"batch_sentinel\":\"{{ test_sentinel_stpct08 }}\",
+              \"delivery_format\":\"*SAVF\"}'
+           );"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STPCT08 call status module
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ test_txn_stpct08 }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct08 }}"
+      register: in_progress_result
+      delegate_to: localhost
+
+    - name: STPCT08 assert record remains DOWNLOADING and changed=false
+      ansible.builtin.assert:
+        that:
+          - in_progress_result.status_list | length == 1
+          - in_progress_result.status_list[0].download_status == 'DOWNLOADING'
+          - in_progress_result.changed == false
+        fail_msg: "In-progress download should remain DOWNLOADING with changed=false"
+        success_msg: "In-progress download correctly reported as DOWNLOADING"
+
+    - name: STPCT08 display result
+      ansible.builtin.debug:
+        var: in_progress_result
+
+  always:
+    - name: STPCT08 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct08 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STPCT08 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct08 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STPCT09 ──────────────────────────────────────────────────────────────────
+- name: STPCT09 - Full *IMAGE async lifecycle (PREPARING→DOWNLOADING→DOWNLOADED) — ONLINE/LONG
+  # Uses ibmi_download_fix_from_cloud to create a real PREPARING record, then polls
+  # ibmi_download_fix_from_cloud_status until DOWNLOADED, and verifies the .BIN file
+  # on disk.  This is the only test in this file that contacts the live EFD API.
+  # Exclude from BAT; run in overnight CI or manually.
+  when: (tc_execute is not defined or 'STPCT09' in tc_execute) and 'STPCT09' not in (tc_skip | default([]))
+  block:
+    - name: STPCT09 set directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_stpct09: "{{ test_download_dir }}_stpct09"
+        test_db_stpct09: "{{ test_db_base }}_stpct09.sqlite3"
+
+    - name: STPCT09 start async *IMAGE order to get a real PREPARING record
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_stpct09 }}"
+        delivery_format: "*IMAGE"
+        wait: false
+        use_repo_db: true
+        database: "{{ test_db_stpct09 }}"
+      register: prep_result
+      delegate_to: localhost
+
+    - name: STPCT09 assert PREPARING record was created
+      ansible.builtin.assert:
+        that:
+          - prep_result.rc == 0
+          - prep_result.download_list[0].download_status == 'PREPARING'
+          - prep_result.download_list[0].efd_transaction_id is defined
+        fail_msg: "Setup step failed — could not create PREPARING record"
+        success_msg: "PREPARING record created with txn={{ prep_result.download_list[0].efd_transaction_id }}"
+
+    - name: STPCT09 poll status until DOWNLOADED or FAILED (max 20 retries x 60s = 20 min)
+      # Each call to the status module runs Pass A (if still PREPARING) or Pass B
+      # (if already DOWNLOADING).  Both passes may happen in a single invocation.
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ prep_result.download_list[0].efd_transaction_id }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stpct09 }}"
+      register: poll_result
+      delegate_to: localhost
+      until: >
+        poll_result.status_list | length > 0 and
+        poll_result.status_list[0].download_status in ['DOWNLOADED', 'FAILED']
+      retries: 20
+      delay: 60
+      failed_when: false
+
+    - name: STPCT09 assert download completed successfully
+      ansible.builtin.assert:
+        that:
+          - poll_result.status_list[0].download_status == 'DOWNLOADED'
+        fail_msg: >
+          *IMAGE async download did not complete —
+          final status: {{ poll_result.status_list[0].download_status }}
+        success_msg: "*IMAGE async download completed with status DOWNLOADED"
+
+    - name: STPCT09 find .BIN file(s) in download directory
+      ansible.builtin.find:
+        paths: "{{ test_download_dir_stpct09 }}"
+        patterns: "*.BIN"
+        file_type: file
+      register: bin_files_stpct09
+      delegate_to: localhost
+
+    - name: STPCT09 assert at least one .BIN file was downloaded
+      # A PTF image download typically produces one .BIN volume; large groups may
+      # produce more than one.
+      ansible.builtin.assert:
+        that:
+          - bin_files_stpct09.files | length >= 1
+        fail_msg: "No .BIN image volume found in {{ test_download_dir_stpct09 }}"
+        success_msg: "Found {{ bin_files_stpct09.files | length }} .BIN volume(s): {{ bin_files_stpct09.files | map(attribute='path') | list }}"
+
+    - name: STPCT09 assert each .BIN file is non-empty
+      ansible.builtin.assert:
+        that:
+          - item.size > 0
+        fail_msg: ".BIN file {{ item.path }} is empty"
+        success_msg: ".BIN file {{ item.path }} exists ({{ item.size }} bytes)"
+      loop: "{{ bin_files_stpct09.files }}"
+
+    - name: STPCT09 find readme .TXT file in download directory
+      ansible.builtin.find:
+        paths: "{{ test_download_dir_stpct09 }}"
+        patterns: "*.TXT"
+        file_type: file
+      register: txt_files_stpct09
+      delegate_to: localhost
+
+    - name: STPCT09 assert readme .TXT file was downloaded
+      ansible.builtin.assert:
+        that:
+          - txt_files_stpct09.files | length >= 1
+        fail_msg: "No .TXT readme file found in {{ test_download_dir_stpct09 }}"
+        success_msg: "README .TXT present: {{ txt_files_stpct09.files | map(attribute='path') | list }}"
+
+    - name: STPCT09 assert DB record shows DOWNLOADED
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stpct09 }}
+          "SELECT download_status FROM download_status
+           WHERE order_id='{{ prep_result.download_list[0].efd_transaction_id }}'
+           AND source='cloud';"
+      register: db_final_stpct09
+      delegate_to: localhost
+      changed_when: false
+
+    - name: STPCT09 assert DB is DOWNLOADED
+      ansible.builtin.assert:
+        that:
+          - db_final_stpct09.stdout | trim == 'DOWNLOADED'
+        fail_msg: "DB should be DOWNLOADED, got: {{ db_final_stpct09.stdout | trim }}"
+        success_msg: "DB correctly shows DOWNLOADED"
+
+    - name: STPCT09 display final poll result
+      ansible.builtin.debug:
+        var: poll_result
+
+  always:
+    - name: STPCT09 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_stpct09 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STPCT09 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stpct09 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false

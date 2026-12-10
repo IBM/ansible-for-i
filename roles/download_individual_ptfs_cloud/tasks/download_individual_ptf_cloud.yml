@@ -1,0 +1,35 @@
+---
+# Subtask: download one individual PTF from the EFD cloud as a save file (synchronous).
+
+- name: Download individual PTF from EFD cloud as save file
+  ibm.power_ibmi.ibmi_download_fix_from_cloud:
+    ptf_id: "{{ download_ptf_cloud.ptf_id }}"
+    credentials: "{{ download_individual_ptfs_cloud_credentials }}"
+    directory: "{{ download_individual_ptfs_cloud_directory }}/{{ download_ptf_cloud.ptf_id }}"
+    delivery_format: '*SAVF'
+    wait: true
+    use_repo_db: "{{ download_individual_ptfs_cloud_use_repo_db }}"
+    include_requisites: "{{ download_individual_ptfs_cloud_include_requisites }}"
+    database: "{{ download_individual_ptfs_cloud_database }}"
+  register: download_individual_ptfs_cloud_result
+  delegate_to: "{{ download_individual_ptfs_cloud_download_server }}"
+  ignore_errors: true
+
+- name: Compose successful download list
+  ansible.builtin.set_fact:
+    download_individual_ptfs_cloud_download_success_list: >-
+      {{ download_individual_ptfs_cloud_download_success_list
+         + download_individual_ptfs_cloud_result.download_list }}
+  when:
+    - not download_individual_ptfs_cloud_result.failed
+    - download_individual_ptfs_cloud_result.download_list | default([]) != []
+
+- name: Compose failed download list
+  ansible.builtin.set_fact:
+    download_individual_ptfs_cloud_download_fail_list: >-
+      {{ download_individual_ptfs_cloud_download_fail_list
+         + [{'ptf_id': download_ptf_cloud.ptf_id,
+             'fail_reason': download_individual_ptfs_cloud_result.msg}] }}
+  when:
+    - download_individual_ptfs_cloud_result.failed
+      or download_individual_ptfs_cloud_result.download_list | default([]) == []

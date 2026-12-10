@@ -53,20 +53,27 @@ The **ibmi_fix_repo** module stores the PTF repository into following SQLite3 ta
 
 #### download_status
 
-|        Column       |                 Type                | Constrain |
-|:-------------------:|:-----------------------------------:|:---------:|
-|          id         |  INTEGER PRIMARY KEY AUTOINCREMENT  |           |
-|   download_status   |               CHAR(20)              |           |
-|       order_id      |               CHAR(10)              |   UNIQUE  |
-|       job_name      |               CHAR(30)              |           |
-|      file_path      |                 TEXT                |           |
-|     description     |                 TEXT                |           |
-|   ptf_group_number  |               CHAR(10)              |           |
-|   ptf_group_level   |          INTEGER DEFAULT 0          |           |
-|     release_date    |              TIMESTAMP              |           |
-| download_start_time | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |
-|  download_end_time  | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |
-|       add_time      | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |
+|        Column       |                 Type                | Constrain | Notes |
+|:-------------------:|:-----------------------------------:|:---------:|:------|
+|          id         |  INTEGER PRIMARY KEY AUTOINCREMENT  |           |       |
+|   download_status   |               CHAR(20)              |           | `PREPARING`, `DOWNLOADING`, `DOWNLOADED`, or `FAILED` |
+|       order_id      |             VARCHAR(100)            |   UNIQUE  | Widened from `CHAR(10)` — accommodates both SNDPTFORD order numbers and longer EFD `efd_transaction_id` values |
+|       job_name      |               CHAR(30)              |           |       |
+|      file_path      |                 TEXT                |           |       |
+|     description     |                 TEXT                |           |       |
+|   ptf_group_number  |               CHAR(10)              |           | Stores individual PTF ID for cloud-path individual PTF downloads |
+|   ptf_group_level   |          INTEGER DEFAULT 0          |           |       |
+|     release_date    |              TIMESTAMP              |           |       |
+| download_start_time | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |       |
+|  download_end_time  | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |       |
+|       add_time      | TIMESTAMP DEFAULT CURRENT_TIMESTAMP |           |       |
+|       source        |  CHAR(20) DEFAULT "fix_management"  |           | Added automatically on first cloud use; `'cloud'` for EFD async downloads, `NULL` for pre-existing SNDPTFORD rows |
+|     download_url    |                 TEXT                |           | Added automatically on first cloud use; full HTTPS URL of the image `.BIN` file, set when record transitions from `PREPARING` to `DOWNLOADING`; used by the status module to locate the sentinel file |
+
+**Schema migration:** The three columns `order_id` (widened), `source`, and `download_url` are applied
+automatically via `ALTER TABLE … ADD COLUMN` on first use by the cloud download modules.
+No manual migration or playbook is required. Pre-existing SNDPTFORD records are unaffected —
+`source` defaults to `NULL` and `download_url` defaults to `NULL` for existing rows.
 
 
 ## Checksum

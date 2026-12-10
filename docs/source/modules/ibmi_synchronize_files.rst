@@ -4,8 +4,8 @@
 .. _ibmi_synchronize_files_module:
 
 
-ibmi_synchronize_files -- Synchronize a list of files from IBM i node A to another IBM i node B
-===============================================================================================
+ibmi_synchronize_files -- Synchronize a list of files from node A (IBM i or Linux) to an IBM i node B
+=====================================================================================================
 
 
 
@@ -16,9 +16,11 @@ ibmi_synchronize_files -- Synchronize a list of files from IBM i node A to anoth
 
 Synopsis
 --------
-- The \ :literal:`ibmi\_synchronize\_files`\  plugin synchronize a list of files from IBM i node A to another IBM i node B.
+- The \ :literal:`ibmi\_synchronize\_files`\  plugin synchronize a list of files from node A to an IBM i node B.
 - \ :literal:`ibmi\_synchronize\_files`\  plugin calls ibmi\_sync\_files module.
-- Only supports SAVF(.file) and MBR(only supports "database" subtype Physical files(PF-DTA attribute)) format synchronize between QSYS and QSYS.
+- Node A is typically an IBM i node, but can also be a Linux node (for example, a control node or repository server). The destination node B must be an IBM i node.
+- Files under QSYS.LIB are limited to SAVF(.file) and MBR(only supports "database" subtype Physical files(PF-DTA attribute)) format.
+- Other files, such as an IFS file or a file on a Linux node, are transferred as is. This includes ISO image (.BIN) files, cover letters and other files, and they can be synchronized to a directory in the IFS of node B.
 
 
 
@@ -26,6 +28,17 @@ Synopsis
 
 Parameters
 ----------
+
+
+     
+accept_hostkey
+  If \ :literal:`true`\ , adds the remote host key to the current user's known\_hosts file if it is not already present.
+
+  If \ :literal:`false`\  (default), the connection will be rejected if the remote host is not already in known\_hosts.
+
+
+  | **required**: false
+  | **type**: bool
 
 
      
@@ -49,7 +62,7 @@ dest
 
      
 private_key
-  Specifies SSH private key path on IBM i node A used to connect to remote IBM i node B.
+  Specifies SSH private key path on node A used to connect to remote IBM i node B.
 
   The path can be absolute or relative.
 
@@ -76,7 +89,7 @@ src_list
 
   Evey src\_list element should be a dict. dict can contain 'src' and 'dest'. 'dest' is optional.
 
-  The src key is the path to the src, and must be absolute.
+  The src key is the path to the src on node A, and must be absolute.
 
   The dest key is the path on the destination host that will be synchronized from the source.
 
@@ -114,11 +127,13 @@ Notes
 .. note::
    ansible.cfg needs to specify interpreter\_python=/QOpenSys/pkgs/bin/python3 under [defaults] section.
 
-   delegate\_to must be set to IBM i node A.
+   delegate\_to must be set to node A.
 
-   Need install paramiko package on target IBM i.
+   Need to install paramiko package on node A (the delegate\_to host).
 
-   Make sure ssh passwordless login works from IBM i node A to IBM i node B.
+   The paramiko package on node A must be version 2.9.0 or later to authenticate with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1), which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
+
+   Make sure ssh passwordless login works from node A to IBM i node B.
 
    private\_key must be a rsa key in the legacy PEM private key format.
 

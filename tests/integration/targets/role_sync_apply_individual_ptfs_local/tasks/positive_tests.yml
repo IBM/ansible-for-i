@@ -1,21 +1,28 @@
 ---
 # Positive test cases for role sync_apply_individual_ptfs_local
-# These tests verify successful operations of the role
+# Copyright (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC IDs: PTC01–PTC05
+# TC selection is controlled by tc_execute / tc_skip variables (see main.yml header).
+#
+# NOTE: PTF SJ08667 is a small PTF for 7.6 release (replace if needed)
+# NOTE: test_credentials is derived from ibmi_facts in main.yml
+#
+# Setup block (download PTF) runs unconditionally when any positive TC will execute.
+# Each TC then has its own when: guard.
 
-# NOTE: PTF SJ08667 is a small PTF for 7.6 release (replace with actual PTF for your test environment)
-# NOTE: Replace credentials with valid machine credentials for your test system
-
+# ─── Global setup ─────────────────────────────────────────────────────────────
 - name: Set test variables for positive tests
   ansible.builtin.set_fact:
-    test_ptf_id: "SJ08667" # Small PTF for 7.6 release
+    test_ptf_id: "SJ08667"
     test_local_ptf_dir: "/tmp/ansible_test_local_ptfs_{{ ansible_date_time.epoch }}"
-    test_credentials:
-      machine_model: "HEX" # TODO: Replace with actual machine model
-      machine_type: "9080" # TODO: Replace with actual machine type
-      serial_number: "XXXXXXX" # TODO: Replace with actual serial number
-      country: "US" # TODO: Replace with actual country code
+  when: >
+    (tc_execute is not defined or tc_execute | select('match', '^PTC') | list | length > 0)
+    and not (tc_skip | default([]) | select('match', '^PTC') | list | length == 5)
 
-- name: Download PTF for testing
+- name: Download PTF for positive testing
+  when: test_local_ptf_dir is defined
   block:
     - name: Download PTF with ibmi_download_fix_from_cloud
       ibm.power_ibmi.ibmi_download_fix_from_cloud:
@@ -54,9 +61,11 @@
           - "File Name: {{ test_ptf_file_name }}"
           - "File Path: {{ test_ptf_file_path }}"
 
-- name: TC01 - Sync and apply single PTF with delete option false
+# ─── PTC01 ────────────────────────────────────────────────────────────────────
+- name: PTC01 - Sync and apply single PTF with delete=false
+  when: (tc_execute is not defined or 'PTC01' in tc_execute) and 'PTC01' not in (tc_skip | default([]))
   block:
-    - name: TC01 - Include check_ptf role to determine PTF status
+    - name: PTC01 check_ptf role to determine PTF status
       ansible.builtin.include_role:
         name: check_ptf
       vars:
@@ -67,33 +76,33 @@
             file_path: "{{ test_ptf_file_path }}"
             release: "{{ test_ptf_release }}"
 
-    - name: Display check_ptf results
+    - name: PTC01 display check_ptf results
       ansible.builtin.debug:
         msg:
           - "check_ptf_not_loaded_ptfs_list: {{ check_ptf_not_loaded_ptfs_list }}"
           - "check_ptf_loaded_ptfs_list: {{ check_ptf_loaded_ptfs_list }}"
 
-    - name: TC01 - Test sync_apply_individual_ptfs_local role with delete=false
+    - name: PTC01 sync_apply_individual_ptfs_local with delete=false
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_delete: false
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
       when: check_ptf_not_loaded_ptfs_list | length > 0 or check_ptf_loaded_ptfs_list | length > 0
 
-    - name: Query applied PTF after role execution
+    - name: PTC01 query applied PTF
       ibm.power_ibmi.ibmi_fix:
         operation: "query"
         fix_list:
           - "{{ test_ptf_id }}"
       register: queried_ptf_info
 
-    - name: Assert queried PTF is present and applied
+    - name: PTC01 assert PTF is present and applied
       ansible.builtin.assert:
         that:
           - queried_ptf_info.rc == 0
@@ -103,14 +112,10 @@
           - queried_ptf_info.ptf_list | length > 0
           - queried_ptf_info.ptf_list[0].PTF_IDENTIFIER == test_ptf_id
           - queried_ptf_info.ptf_list[0].PTF_LOADED_STATUS == 'APPLIED'
-        fail_msg: "Queried PTF was not present and applied after role execution"
-        success_msg: "Queried PTF is present and applied after role execution"
+        fail_msg: "PTF was not present and applied after role execution"
+        success_msg: "PTF is present and applied after role execution"
 
-    - name: Display queried PTF results
-      ansible.builtin.debug:
-        var: queried_ptf_info
-
-    - name: Assert role return variables are defined
+    - name: PTC01 assert all role return variables are defined
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_load_success_list is defined
@@ -124,16 +129,18 @@
         fail_msg: "Role return variables not properly defined"
         success_msg: "All role return variables are defined"
 
-    - name: Display role results
+    - name: PTC01 display role results
       ansible.builtin.debug:
         msg:
           - "load_success_list: {{ sync_apply_individual_ptfs_local_load_success_list }}"
           - "load_fail_list: {{ sync_apply_individual_ptfs_local_load_fail_list }}"
+          - "apply_fail_with_requisite_list: {{ sync_apply_individual_ptfs_local_apply_fail_with_requisite_list }}"
+          - "apply_fail_dict: {{ sync_apply_individual_ptfs_local_apply_fail_dict }}"
           - "apply_success_list: {{ sync_apply_individual_ptfs_local_apply_success_list }}"
           - "apply_fail_list: {{ sync_apply_individual_ptfs_local_apply_fail_list }}"
 
   always:
-    - name: Remove the PTF (TC01 cleanup)
+    - name: PTC01 remove the PTF (cleanup)
       ibm.power_ibmi.ibmi_fix:
         operation: "remove"
         delayed_option: "*NO"
@@ -144,13 +151,15 @@
       register: rm_ptf_info
       ignore_errors: true
 
-    - name: Display PTF removal result
+    - name: PTC01 display PTF removal result
       ansible.builtin.debug:
         var: rm_ptf_info
 
-- name: TC02 - Apply already loaded PTF
+# ─── PTC02 ────────────────────────────────────────────────────────────────────
+- name: PTC02 - Apply already loaded PTF
+  when: (tc_execute is not defined or 'PTC02' in tc_execute) and 'PTC02' not in (tc_skip | default([]))
   block:
-    - name: TC02 - Load PTF using load_ptf role
+    - name: PTC02 load PTF using load_ptf role
       ansible.builtin.include_role:
         name: load_ptf
       vars:
@@ -162,13 +171,13 @@
             release: "{{ test_ptf_release }}"
         load_ptf_remote_lib: "QGPL"
 
-    - name: Display load_ptf results
+    - name: PTC02 display load_ptf results
       ansible.builtin.debug:
         msg:
           - "load_ptf_load_success_list: {{ load_ptf_load_success_list }}"
           - "load_ptf_load_fail_list: {{ load_ptf_load_fail_list }}"
 
-    - name: TC02 - Test sync_apply_individual_ptfs_local role with already loaded PTF
+    - name: PTC02 sync_apply_individual_ptfs_local with already loaded PTF
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
@@ -177,19 +186,19 @@
           - ptf_id: "{{ test_ptf_id }}"
             product: "{{ test_ptf_product }}"
         sync_apply_individual_ptfs_local_delete: false
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
 
-    - name: Query applied PTF after role execution
+    - name: PTC02 query applied PTF
       ibm.power_ibmi.ibmi_fix:
         operation: "query"
         fix_list:
           - "{{ test_ptf_id }}"
       register: queried_ptf_info
 
-    - name: Assert queried PTF is present and applied
+    - name: PTC02 assert PTF is present and applied
       ansible.builtin.assert:
         that:
           - queried_ptf_info.rc == 0
@@ -199,29 +208,33 @@
           - queried_ptf_info.ptf_list | length > 0
           - queried_ptf_info.ptf_list[0].PTF_IDENTIFIER == test_ptf_id
           - queried_ptf_info.ptf_list[0].PTF_LOADED_STATUS == 'APPLIED'
-          # - queried_ptf_info.ptf_list[0].PTF_LOADED_STATUS in ['APPLIED', 'PERMANENTLY APPLIED']
-        fail_msg: "Queried PTF was not present and applied after role execution"
-        success_msg: "Queried PTF is present and applied after role execution"
+        fail_msg: "PTF was not present and applied after role execution"
+        success_msg: "PTF is present and applied after role execution"
 
-    - name: Display queried PTF results
-      ansible.builtin.debug:
-        var: queried_ptf_info
-
-    - name: Assert already loaded PTF handled correctly
+    - name: PTC02 assert already loaded PTF handled correctly
       ansible.builtin.assert:
         that:
-          - sync_apply_individual_ptfs_local_apply_success_list is defined or sync_apply_individual_ptfs_local_apply_fail_list is defined
+          - sync_apply_individual_ptfs_local_load_success_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_dict is defined
+          - sync_apply_individual_ptfs_local_apply_fail_with_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_dict is defined
+          - sync_apply_individual_ptfs_local_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_success_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_list is defined
         fail_msg: "Already loaded PTF not handled correctly"
         success_msg: "Already loaded PTF handled correctly"
 
-    - name: Display already loaded PTF results
+    - name: PTC02 display role results
       ansible.builtin.debug:
         msg:
+          - "load_success_list: {{ sync_apply_individual_ptfs_local_load_success_list }}"
+          - "apply_fail_with_requisite_list: {{ sync_apply_individual_ptfs_local_apply_fail_with_requisite_list }}"
           - "apply_success_list: {{ sync_apply_individual_ptfs_local_apply_success_list }}"
           - "apply_fail_list: {{ sync_apply_individual_ptfs_local_apply_fail_list }}"
 
   always:
-    - name: Remove the PTF (TC02 cleanup)
+    - name: PTC02 remove the PTF (cleanup)
       ibm.power_ibmi.ibmi_fix:
         operation: "remove"
         delayed_option: "*NO"
@@ -232,13 +245,15 @@
       register: rm_ptf_info
       ignore_errors: true
 
-    - name: Display PTF removal result
+    - name: PTC02 display PTF removal result
       ansible.builtin.debug:
         var: rm_ptf_info
 
-- name: TC03 - Sync and apply single PTF with delete option true
+# ─── PTC03 ────────────────────────────────────────────────────────────────────
+- name: PTC03 - Sync and apply single PTF with delete=true
+  when: (tc_execute is not defined or 'PTC03' in tc_execute) and 'PTC03' not in (tc_skip | default([]))
   block:
-    - name: TC03 - Include check_ptf role to determine PTF status
+    - name: PTC03 check_ptf role to determine PTF status
       ansible.builtin.include_role:
         name: check_ptf
       vars:
@@ -249,27 +264,27 @@
             file_path: "{{ test_ptf_file_path }}"
             release: "{{ test_ptf_release }}"
 
-    - name: TC03 - Test sync_apply_individual_ptfs_local role with delete=true
+    - name: PTC03 sync_apply_individual_ptfs_local with delete=true
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_delete: true
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
       when: check_ptf_not_loaded_ptfs_list | length > 0 or check_ptf_loaded_ptfs_list | length > 0
 
-    - name: Query applied PTF after role execution
+    - name: PTC03 query applied PTF
       ibm.power_ibmi.ibmi_fix:
         operation: "query"
         fix_list:
           - "{{ test_ptf_id }}"
       register: queried_ptf_info
 
-    - name: Assert queried PTF is present and applied
+    - name: PTC03 assert PTF is present and applied
       ansible.builtin.assert:
         that:
           - queried_ptf_info.rc == 0
@@ -279,29 +294,34 @@
           - queried_ptf_info.ptf_list | length > 0
           - queried_ptf_info.ptf_list[0].PTF_IDENTIFIER == test_ptf_id
           - queried_ptf_info.ptf_list[0].PTF_LOADED_STATUS == 'APPLIED'
-        fail_msg: "Queried PTF was not present and applied after role execution"
-        success_msg: "Queried PTF is present and applied after role execution"
+        fail_msg: "PTF was not present and applied after role execution"
+        success_msg: "PTF is present and applied after role execution"
 
-    - name: Display queried PTF results
-      ansible.builtin.debug:
-        var: queried_ptf_info
-
-    - name: Assert role processed correctly
+    - name: PTC03 assert role processed correctly
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_load_success_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_dict is defined
+          - sync_apply_individual_ptfs_local_apply_fail_with_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_dict is defined
+          - sync_apply_individual_ptfs_local_requisite_list is defined
           - sync_apply_individual_ptfs_local_apply_success_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_list is defined
         fail_msg: "Role did not process correctly"
         success_msg: "Role processed successfully"
 
-    - name: Display role results
+    - name: PTC03 display role results
       ansible.builtin.debug:
         msg:
           - "load_success_list: {{ sync_apply_individual_ptfs_local_load_success_list }}"
+          - "load_fail_list: {{ sync_apply_individual_ptfs_local_load_fail_list }}"
+          - "apply_fail_with_requisite_list: {{ sync_apply_individual_ptfs_local_apply_fail_with_requisite_list }}"
           - "apply_success_list: {{ sync_apply_individual_ptfs_local_apply_success_list }}"
+          - "apply_fail_list: {{ sync_apply_individual_ptfs_local_apply_fail_list }}"
 
   always:
-    - name: Remove the PTF (TC03 cleanup)
+    - name: PTC03 remove the PTF (cleanup)
       ibm.power_ibmi.ibmi_fix:
         operation: "remove"
         delayed_option: "*NO"
@@ -312,14 +332,17 @@
       register: rm_ptf_info
       ignore_errors: true
 
-    - name: Display PTF removal result
+    - name: PTC03 display PTF removal result
       ansible.builtin.debug:
         var: rm_ptf_info
 
-- name: TC04 - Permanent apply with delayed option (SKIP FOR NOW)
-  when: false
+# ─── PTC04 ────────────────────────────────────────────────────────────────────
+# PTC04 is skipped by default (permanent apply generally cannot be removed).
+# To run it explicitly: add 'PTC04' to tc_execute in integration_config.yml.
+- name: PTC04 - Permanent apply with delayed option (skipped by default)
+  when: (tc_execute is defined and 'PTC04' in tc_execute) and 'PTC04' not in (tc_skip | default([]))
   block:
-    - name: TC04 - Include check_ptf role to determine PTF status
+    - name: PTC04 check_ptf role to determine PTF status
       ansible.builtin.include_role:
         name: check_ptf
       vars:
@@ -330,33 +353,39 @@
             file_path: "{{ test_ptf_file_path }}"
             release: "{{ test_ptf_release }}"
 
-    - name: TC04 - Test sync_apply_individual_ptfs_local role with permanent apply
+    - name: PTC04 sync_apply_individual_ptfs_local with permanent apply
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_delete: true
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
-        # sync_apply_individual_ptfs_local_temp_or_perm: "*PERM"
-        # sync_apply_individual_ptfs_local_delayed_option: "*YES"
-        sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
+        sync_apply_individual_ptfs_local_temp_or_perm: "*PERM"
+        sync_apply_individual_ptfs_local_delayed_option: "*YES"
         sync_apply_individual_ptfs_local_auto_ipl: false
       when: check_ptf_not_loaded_ptfs_list | length > 0 or check_ptf_loaded_ptfs_list | length > 0
 
-    - name: Assert permanent apply processed
+    - name: PTC04 assert permanent apply processed
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_load_success_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_dict is defined
+          - sync_apply_individual_ptfs_local_apply_fail_with_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_dict is defined
+          - sync_apply_individual_ptfs_local_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_success_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_list is defined
         fail_msg: "Permanent apply not processed correctly"
         success_msg: "Permanent apply processed successfully"
 
-    - name: Display permanent apply results
+    - name: PTC04 display permanent apply results
       ansible.builtin.debug:
         var: sync_apply_individual_ptfs_local_apply_success_list
 
   always:
-    - name: Remove the PTF (TC04 cleanup)
+    - name: PTC04 remove the PTF (cleanup)
       ibm.power_ibmi.ibmi_fix:
         operation: "remove"
         delayed_option: "*NO"
@@ -367,13 +396,15 @@
       register: rm_ptf_info
       ignore_errors: true
 
-    - name: Display PTF removal result
+    - name: PTC04 display PTF removal result
       ansible.builtin.debug:
         var: rm_ptf_info
 
-- name: TC05 - Immediate apply with temp_or_perm set to TEMP
+# ─── PTC05 ────────────────────────────────────────────────────────────────────
+- name: PTC05 - Immediate apply with temp_or_perm=*TEMP
+  when: (tc_execute is not defined or 'PTC05' in tc_execute) and 'PTC05' not in (tc_skip | default([]))
   block:
-    - name: TC05 - Include check_ptf role to determine PTF status
+    - name: PTC05 check_ptf role to determine PTF status
       ansible.builtin.include_role:
         name: check_ptf
       vars:
@@ -384,27 +415,27 @@
             file_path: "{{ test_ptf_file_path }}"
             release: "{{ test_ptf_release }}"
 
-    - name: TC05 - Test sync_apply_individual_ptfs_local role with immediate temp apply
+    - name: PTC05 sync_apply_individual_ptfs_local with immediate temp apply
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_local_delete: true
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
       when: check_ptf_not_loaded_ptfs_list | length > 0 or check_ptf_loaded_ptfs_list | length > 0
 
-    - name: Query applied PTF after role execution
+    - name: PTC05 query applied PTF
       ibm.power_ibmi.ibmi_fix:
         operation: "query"
         fix_list:
           - "{{ test_ptf_id }}"
       register: queried_ptf_info
 
-    - name: Assert queried PTF is present and applied
+    - name: PTC05 assert PTF is present and applied
       ansible.builtin.assert:
         that:
           - queried_ptf_info.rc == 0
@@ -414,26 +445,34 @@
           - queried_ptf_info.ptf_list | length > 0
           - queried_ptf_info.ptf_list[0].PTF_IDENTIFIER == test_ptf_id
           - queried_ptf_info.ptf_list[0].PTF_LOADED_STATUS == 'APPLIED'
-        fail_msg: "Queried PTF was not present and applied after role execution"
-        success_msg: "Queried PTF is present and applied after role execution"
+        fail_msg: "PTF was not present and applied after role execution"
+        success_msg: "PTF is present and applied after role execution"
 
-    - name: Display queried PTF results
-      ansible.builtin.debug:
-        var: queried_ptf_info
-
-    - name: Assert immediate temp apply processed
+    - name: PTC05 assert immediate temp apply processed
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_load_success_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_list is defined
+          - sync_apply_individual_ptfs_local_load_fail_dict is defined
+          - sync_apply_individual_ptfs_local_apply_fail_with_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_dict is defined
+          - sync_apply_individual_ptfs_local_requisite_list is defined
+          - sync_apply_individual_ptfs_local_apply_success_list is defined
+          - sync_apply_individual_ptfs_local_apply_fail_list is defined
         fail_msg: "Immediate temp apply not processed correctly"
         success_msg: "Immediate temp apply processed successfully"
 
-    - name: Display immediate temp apply results
+    - name: PTC05 display results
       ansible.builtin.debug:
-        var: sync_apply_individual_ptfs_local_apply_success_list
+        msg:
+          - "load_success_list: {{ sync_apply_individual_ptfs_local_load_success_list }}"
+          - "load_fail_list: {{ sync_apply_individual_ptfs_local_load_fail_list }}"
+          - "apply_fail_with_requisite_list: {{ sync_apply_individual_ptfs_local_apply_fail_with_requisite_list }}"
+          - "apply_success_list: {{ sync_apply_individual_ptfs_local_apply_success_list }}"
+          - "apply_fail_list: {{ sync_apply_individual_ptfs_local_apply_fail_list }}"
 
   always:
-    - name: Remove the PTF (TC05 cleanup)
+    - name: PTC05 remove the PTF (cleanup)
       ibm.power_ibmi.ibmi_fix:
         operation: "remove"
         delayed_option: "*NO"
@@ -444,13 +483,15 @@
       register: rm_ptf_info
       ignore_errors: true
 
-    - name: Display PTF removal result
+    - name: PTC05 display PTF removal result
       ansible.builtin.debug:
         var: rm_ptf_info
 
-- name: Final cleanup - Remove downloaded PTF directory
+# ─── Global positive-test cleanup ────────────────────────────────────────────
+- name: Remove downloaded PTF directory (positive test cleanup)
   ansible.builtin.file:
     path: "{{ test_local_ptf_dir }}"
     state: absent
   delegate_to: localhost
   failed_when: false
+  when: test_local_ptf_dir is defined

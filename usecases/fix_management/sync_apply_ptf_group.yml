@@ -6,18 +6,28 @@
   # to the target system, and apply.
 
 # Parameters:
-  # repo_server   -- The IBM i server which can use SNDPTFORD to download and store PTF and PTF group install files.
+  # repo_server   -- The fix repository server that downloaded and stored the PTF and PTF group install files.
   # target_system -- The target IBM i server that receives and applies the PTF group.
-  # ptf_group     -- The information of the PTF groups to be synced and applied on the target. ptf_group_number and ptf_group_level are required.
+  # ptf_group     -- The information of the PTF groups to be synced and applied on the target. ptf_group_number is required.
+  #                  ptf_group_level is optional; when omitted, the highest level in the catalog is used.
   # delete        -- Specifies whether or not to delete the file install dir on target server after apply. The default value is true.
   # ptf_omit_list -- The list of PTFs which will be omitted. The elements of the list are dict. The key of the dict should be the
   #                  product ID of the fix that is omitted.
   # apply_type    -- Apply type for sync_apply_ptf_group. The default value is '*DLYALL'.
+  # database      -- Path to the SQLite3 repository database. Optional.
+  #                  Default (omitted): ibmi_fix_repo uses /etc/ibmi_ansible/fix_management/repo.sqlite3 (IBM i repo server).
+  #                  For cloud downloads on the control node: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+  #                  Must match the path used when the download was recorded.
 
 # Command example:
   # ansible-playbook ./sync_apply_ptf_group.yml -e "{'target_system': 'systemA', 'repo_server': 'reposerver', 'ptf_group':
   #     {'ptf_group_number':'SF99740', 'ptf_group_level':'20121'}, 'delete': true, 'ptf_omit_list': [{'5770SS1': 'SI78582'}, {'5770ss1': 'SI78544'}]},
   #     {'apply_type':'*IMMDLY'}"
+  #
+  # Cloud download variant (repo_server is the control node / localhost, but could be another system):
+  # ansible-playbook ./sync_apply_ptf_group.yml -e "{'target_system': 'systemA', 'repo_server': 'localhost',
+  #     'ptf_group': {'ptf_group_number':'SF99740', 'ptf_group_level':'20121'}, 'delete': true,
+  #     'database': '~/ibmi_ansible/fix_management/repo.sqlite3'}"
 ---
 - name: Transfer a PTF group files from repo server to target system, and apply
   hosts: '{{ target_system | default([]) }}'
@@ -34,11 +44,12 @@
         type: "ptf_group"
         checksum: true
         action: "find"
+        database: "{{ database | default(omit) }}"
         parameters:
           - "{{ {'ptf_group_number': ptf_group.ptf_group_number, \
             'ptf_group_level': ptf_group.ptf_group_level | default(omit), \
             'release_date': ptf_group.release_date | default(omit), \
-            'additional_param': 'ORDER BY release_date LIMIT 1'} }}"
+            'additional_param': 'ORDER BY ptf_group_level DESC LIMIT 1'} }}"
       delegate_to: "{{ repo_server }}"
       register: fix_repo_find_result
 
@@ -59,11 +70,11 @@
       ibm.power_ibmi.ibmi_fix_repo:
         type: "download_status"
         action: "find"
+        database: "{{ database | default(omit) }}"
         parameters:
+          # Level and release_date are intentionally not used as filters for cloud download compatibility
           - "{{ {'ptf_group_number': ptf_group.ptf_group_number, \
-            'ptf_group_level': ptf_group.ptf_group_level | default(omit), \
-            'release_date': ptf_group.release_date | default(omit), \
-            'additional_param': 'ORDER BY release_date LIMIT 1'} }}"
+              'additional_param': 'ORDER BY download_start_time DESC, id DESC LIMIT 1'} }}"
       delegate_to: "{{ repo_server }}"
       register: download_status_find_result
 
@@ -72,7 +83,9 @@
         var: download_status_find_result
 
     - name: Check whether PTF group is still downloading
-      when: download_status_find_result.success_list[0].download_status == 'downloading'
+      when: download_status_find_result.success_list is defined and
+            download_status_find_result.success_list | length > 0 and
+            download_status_find_result.success_list[0].download_status | lower == 'downloading'
       block:
         - name: Debug msg
           ansible.builtin.debug:

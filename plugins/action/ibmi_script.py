@@ -8,11 +8,10 @@ import datetime
 
 from ansible.errors import AnsibleError, AnsibleActionFail
 from ansible.module_utils._text import to_text, to_native
-from ansible.module_utils.six import string_types
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
 from ansible.utils.hashing import checksum
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 display = Display()
 
 
@@ -71,7 +70,7 @@ class ActionModule(ActionBase):
             elif type not in ['CL', 'SQL']:
                 result['stderr'] = "type must be 'CL' or 'SQL'."
             # validate src are strings FIXME: use basic.py and module specs
-            elif not isinstance(src, string_types):
+            elif not isinstance(src, str):
                 result['stderr'] = "Invalid type supplied for src option, it must be a string."
 
             if result.get('stderr'):

@@ -6,9 +6,10 @@ and update ptf group's information into ptf_group_image_info table in catalog.
 Role Variables
 --------------
 
-| Variable                                     | Type          | Description                                                          |
-|----------------------------------------------|---------------|----------------------------------------------------------------------|
-| `fix_repo_extract_ptf_group_info_order_id`   | str           | The ptf group number will be download.                               |
+| Variable                                                | Type          | Description                                                                                                                                     |
+|---------------------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `fix_repo_extract_ptf_group_info_order_id`              | str           | The order ID (EFD transaction ID or SNDPTFORD order ID) to look up in the download_status table.                                               |
+| `fix_repo_extract_ptf_group_info_database`              | str           | Path to the SQLite3 repository database. Defaults to `/etc/ibmi_ansible/fix_management/repo.sqlite3` for backward compatibility. Override when using cloud download and without root privilege (e.g. `~/ibmi_ansible/fix_management/repo.sqlite3`). |
 
 Return Variables
 --------------
@@ -20,17 +21,22 @@ Return Variables
 
 Example Playbook
 ----------------
-```
+```yaml
 - name: Example of fix_repo_extract_ptf_group_info role
   hosts: testhost
 
-  vars:
-    fix_repo_extract_ptf_group_info_order_id: "2376543543"
-
+  tasks:
     - name: Include fix_repo_extract_ptf_group_info role to extract PTF group information and update into catalog
-      include_role:
+      ansible.builtin.include_role:
         name: fix_repo_extract_ptf_group_info
+      vars:
+        fix_repo_extract_ptf_group_info_order_id: "2376543543"
 
+    - name: Same role with a Linux control node with non-root database path
+        name: fix_repo_extract_ptf_group_info
+      vars:
+        fix_repo_extract_ptf_group_info_order_id: "H61416647"
+        fix_repo_extract_ptf_group_info_database: "~/ibmi_ansible/fix_management/repo.sqlite3"
 ```
 
 License

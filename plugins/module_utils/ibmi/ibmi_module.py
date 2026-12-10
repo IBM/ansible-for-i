@@ -357,7 +357,7 @@ class IBMiModule(object):
         job_log = self.get_job_log('*', self.startd)
         return rc, out_list, error, job_log
 
-    def _itoolkit_run_cl_with_direct(self, command, asp_name=None):
+    def _itoolkit_run_cl_with_direct(self, command, asp_name=None, iopt=None):
         '''Run a CL command via DirectTransport (DB-server-down fallback).
 
         Used when self.conn is None because the *DATABASE host server was unavailable
@@ -389,7 +389,7 @@ class IBMiModule(object):
         if asp_name:
             itool.add(iCmd('setaspgrp', f'SETASPGRP ASPGRP({asp_name})'))
 
-        itool.add(iCmd('command', command))
+        itool.add(iCmd('command', command, iopt) if iopt else iCmd('command', command))
         itool.call(itransport)
 
         # Parse execution job name
@@ -419,8 +419,12 @@ class IBMiModule(object):
         else:
             return ibmi_util.IBMi_COMMAND_RC_ERROR, '', str(command_output), xmlsvc_job_name
 
-    def itoolkit_run_command(self, command):
-        '''IBM i XMLSERVICE call *CMD not returning *OUTPUT'''
+    def itoolkit_run_command(self, command, iopt=None):
+        '''IBM i XMLSERVICE call *CMD not returning *OUTPUT
+
+        iopt: optional iCmd options, e.g. {'exec': 'cmd'} to stop the toolkit from switching to REXX
+        when the command contains a '?' (such as inside a password). None keeps the default behavior.
+        '''
         # When self.conn is None the *DATABASE host server was down at init time.
         # Use DirectTransport fallback:
         # - *SYSBAS: no SETASPGRP needed.
@@ -430,12 +434,12 @@ class IBMiModule(object):
         # QZDASOINIT, so no SETASPGRP is needed there either.
         if self.conn is None:
             asp_name = self.db_name if self.db_name != ibmi_util.SYSBAS else None
-            rc, out, err, _unused = self._itoolkit_run_cl_with_direct(command, asp_name=asp_name)
+            rc, out, err, _unused = self._itoolkit_run_cl_with_direct(command, asp_name=asp_name, iopt=iopt)
             return rc, out, err
 
         itool = iToolKit()
         itransport = DatabaseTransport(self.conn)
-        itool.add(iCmd('command', command))
+        itool.add(iCmd('command', command, iopt) if iopt else iCmd('command', command))
         itool.call(itransport)
         command_output = itool.dict_out('command')
         ibmi_util.log_debug("command to run: " + str(command))
@@ -451,16 +455,16 @@ class IBMiModule(object):
             err = str(command_output)
         return rc, out, err
 
-    def itoolkit_run_command_once(self, command):
-        '''This method equals to itoolkit_run_command and itoolkit_get_job_log'''
+    def itoolkit_run_command_once(self, command, iopt=None):
+        '''This method equals to itoolkit_run_command and itoolkit_get_job_log (iopt: see itoolkit_run_command)'''
         if self.conn is None:
             asp_name = self.db_name if self.db_name != ibmi_util.SYSBAS else None
-            rc, out, error, _unused = self._itoolkit_run_cl_with_direct(command, asp_name=asp_name)
+            rc, out, error, _unused = self._itoolkit_run_cl_with_direct(command, asp_name=asp_name, iopt=iopt)
             # No SQL connection available — return empty job log rather than raising.
             job_log = []
             return rc, out, error, job_log
 
-        rc, out, error = self.itoolkit_run_command(command)
+        rc, out, error = self.itoolkit_run_command(command, iopt)
         job_log = self.get_job_log('*', self.startd)
         return rc, out, error, job_log
 

@@ -104,6 +104,21 @@
     that:
       - "'Invalid options' in reboot_result.msg"
 
+- name: Reboot with send_msg set to false (no SNDBRKMSG issued)
+  ibmi_reboot:
+    pre_reboot_delay: 10
+    post_reboot_delay: 60
+    reboot_timeout: 1000
+    connect_timeout: 600
+    test_command: 'hostname'
+    how_to_end: '*IMMED'
+    send_msg: false
+  register: reboot_no_msg_result
+
+- assert:
+    that:
+      - reboot_no_msg_result.rebooted | bool
+
 - import_tasks: get_boot_time.yml
 
 - name: Immediate reboot

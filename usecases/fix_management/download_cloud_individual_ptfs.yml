@@ -1,0 +1,80 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# download_cloud_individual_ptfs.yml
+#
+# Description:
+#   Download one or more individual PTFs from the EFD cloud as save files, using the
+#   synchronous path (delivery_format='*SAVF', wait=true).  The playbook waits for each
+#   download to complete and does NOT transfer or apply the PTFs on any IBM i system.
+#   This updates the repository server database with the downloaded PTFs.
+#
+#   Steps:
+#     1. Download each PTF synchronously via the download_individual_ptfs_cloud role
+#        (ibmi_download_fix_from_cloud, wait=true).  Each PTF lands in its own
+#        subdirectory under `directory`.  When use_repo_db=true (default) the
+#        single_ptf_info catalog record is written immediately on completion.
+#     2. Fail if no PTFs were downloaded successfully.
+#     3. Display the downloaded and failed PTFs.
+#
+# Parameters:
+#   ptfs_list          -- List of PTF IDs to download (e.g. ['SJ11643']).
+#   credentials        -- EFD machine credentials dict:
+#                         {machine_model, machine_type, serial_number, country}
+#   directory          -- Base directory on the download server for downloaded files.
+#                         Each PTF is placed in a <ptf_id> subdirectory.
+#   repo_server        -- Host that downloads and stores the PTF files.
+#                         Default: 'localhost' (the control node).
+#   database           -- Path to the SQLite3 repo database on the repo server.
+#                         Default: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+#   include_requisites -- Include requisite PTFs in the download. Default: false.
+#
+# Command examples:
+#   # Single PTF, control node as repo_server (default):
+#   ansible-playbook ./download_cloud_individual_ptfs.yml \
+#     -e "{'ptfs_list': ['SJ11643'],
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo'}"
+#
+#   # Multiple PTFs with requisites, explicit repo_server:
+#   ansible-playbook ./download_cloud_individual_ptfs.yml \
+#     -e "{'repo_server': 'reposerver',
+#          'ptfs_list': ['SJ11643', 'SI73543', 'SI73430'],
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo',
+#          'include_requisites': true}"
+
+---
+- name: Download individual PTFs from EFD cloud as save files (synchronous)
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Build PTF list for download role
+      ansible.builtin.set_fact:
+        _ptfs_to_download: "{{ _ptfs_to_download | default([]) + [{'ptf_id': item}] }}"
+      loop: "{{ ptfs_list }}"
+
+    - name: Download individual PTFs from EFD cloud as save files
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.download_individual_ptfs_cloud
+      vars:
+        download_individual_ptfs_cloud_to_be_downloaded_list: "{{ _ptfs_to_download }}"
+        download_individual_ptfs_cloud_credentials: "{{ credentials }}"
+        download_individual_ptfs_cloud_directory: "{{ directory }}"
+        download_individual_ptfs_cloud_download_server: "{{ repo_server | default('localhost') }}"
+        download_individual_ptfs_cloud_include_requisites: "{{ include_requisites | default(false) }}"
+        download_individual_ptfs_cloud_database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+
+    - name: Display results
+      ansible.builtin.debug:
+        msg:
+          downloaded_ok: "{{ download_individual_ptfs_cloud_download_success_list | map(attribute='ptf_id') | list }}"
+          download_failed: "{{ download_individual_ptfs_cloud_download_fail_list }}"
+
+    - name: Fail if no PTFs were downloaded successfully
+      ansible.builtin.fail:
+        msg: "No PTFs were downloaded successfully. Check download_individual_ptfs_cloud_download_fail_list."
+      when: download_individual_ptfs_cloud_download_success_list == []

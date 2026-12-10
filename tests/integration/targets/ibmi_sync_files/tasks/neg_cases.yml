@@ -100,6 +100,25 @@
         set_fact:
           public_key_content: "{{cat_result.stdout}}"
 
+      - name: Create CUSER profile on target system
+        ibmi_user_and_group:
+          operation: 'create'
+          user: "{{cuser}}"
+          special_authority: '*NONE'
+          password: "Passw0rd1"
+          user_class: '*USER'
+        delegate_to: "{{target_system}}"
+        register: crtusrprf_remote
+        failed_when: crtusrprf_remote.rc != 0 and 'already exists' not in crtusrprf_remote.stderr | default('')
+
+      - name: Ensure home directory exists for CUSER on target system
+        ansible.builtin.file:
+          path: '/home/{{cuser}}'
+          state: directory
+          owner: '{{cuser}}'
+          mode: '0700'
+        delegate_to: "{{target_system}}"
+
       - name: Add CUSER public key to authorized_keys on target system
         delegate_to: "{{target_system}}"
         import_role:
@@ -122,8 +141,9 @@
       remote_host: "{{target_system}}"
       remote_user: '{{cuser}}'
       private_key: '/home/{{cuser}}/.ssh/id_rsa'
+      accept_hostkey: true
     register: result_05
-    failed_when: result_05.rc == 0
+    failed_when: result_05.fail_list | length == 0
 
   - name: TC05 - assert fail reason
     assert:
@@ -171,4 +191,11 @@
       ibmi_cl_command:
         cmd:  'DLTUSRPRF USRPRF({{cuser}}) OWNOBJOPT(*DLT)'
       register: dltusrprf
-      failed_when: dltusrprf.rc != 0
+      failed_when: false
+
+    - name: remove CUSER profile on target system
+      ibmi_cl_command:
+        cmd: 'DLTUSRPRF USRPRF({{cuser}}) OWNOBJOPT(*DLT)'
+      delegate_to: "{{target_system}}"
+      register: dltusrprf_remote
+      failed_when: false

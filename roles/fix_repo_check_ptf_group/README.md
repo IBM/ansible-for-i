@@ -269,7 +269,6 @@ Returned variables example
     "row_changed": -1,
     "sql": "SELECT * FROM ptf_group_image_info WHERE ptf_group_number=:ptf_group_number AND ptf_group_level=:ptf_group_level AND release_date=:release_date ",
     "sqlite3Runtime": "3.32.3",
-    "sqlite3Version": "2.6.0",
     "start": "2020-09-21 08:56:25.417565",
     "type": "ptf_group"
 }
@@ -300,7 +299,6 @@ Returned variables example
     "row_changed": -1,
     "sql": "SELECT * FROM download_status WHERE ptf_group_number=:ptf_group_number AND ptf_group_level=:ptf_group_level AND release_date=:release_date ",
     "sqlite3Runtime": "3.32.3",
-    "sqlite3Version": "2.6.0",
     "start": "2020-09-21 08:56:33.431928",
     "type": "download_status"
 }

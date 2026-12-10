@@ -15,20 +15,36 @@
 #   PTC04  download with requisites (clean_directory=true)    — downloads SJ08667 + prereqs; TIMING TBD
 #   PTC05  download to existing directory (clean_directory=false) — downloads SJ08667; TIMING TBD
 #   PTC06  download with clean_directory=true — verifies old files deleted; TIMING TBD
+#   PTC07  async *SAVF (wait=false) — polls status until DOWNLOADED before cleanup; TIMING TBD
+#   PTC08  sync *SAVF with use_repo_db=true — verifies DOWNLOADED DB record + single_ptf_info; TIMING TBD
+#   PTC09  async *IMAGE individual PTF (wait=false) — polls status until DOWNLOADED; LONG
+#   PTC10  sync *IMAGE individual PTF (wait=true) — .BIN file present, no group_level; LONG
+#   PTC11  async *IMAGE PTF group SF99960 (wait=false) — polls status until DOWNLOADED; LONG
+#   PTC12  sync *IMAGE PTF group SF99960 (wait=true) — .BIN file(s) + readme + group_level; LONG
 #
-# All PTC03–PTC06 use separate directories and clean up after themselves.
-# They are independent of each other and can run in any order.
+# Each TC defines its own directory variable (e.g. test_download_dir_ptc07) built from
+# the global test_download_dir base set at the top of this file.
+# All TCs clean up after themselves and are independent of each other.
+#
+# BAT exclusions (long-running — require EFD ISO build + image file download):
+#   PTC09, PTC10, PTC11, PTC12 — exclude from BAT; run in overnight CI or manually.
+#
+# *IMAGE .BIN volume count:
+#   A PTF group download typically produces one .BIN image volume, but may produce
+#   more than one for large groups.  Tests assert >= 1 .BIN entry in download_list.
+#
+# PTC07, PTC09, PTC11 poll ibmi_download_fix_from_cloud_status in their always: block
+#   to ensure the background download completes before the directory is removed.
 #
 
 - name: Set test variables for positive tests
   ansible.builtin.set_fact:
-    test_ptf_id: "SJ08667" # Small PTF for 7.6 release
+    test_ptf_id: "SJ08667"       # Small PTF for 7.6 release (no co-requisites)
+    test_ptf_with_coreq: "SJ11231"  # PTF that has a co-requisite — used by PTC08
+    test_coreq_ptf_id: "SJ11230"    # Co-requisite of SJ11231
+    test_group_ptf_id: "SF99960"
     test_download_dir: "/tmp/ansible_test_ptf_download_{{ ansible_date_time.epoch }}"
-    test_credentials:
-      machine_model: "HEX"      
-      machine_type: "9080"       
-      serial_number: "XXXXXXX"   # TODO: Replace variable needs to pass through Jenkins 
-      country: "US"              
+    # test_credentials is derived from ibmi_facts in main.yml
 
 # ─── PTC01 ────────────────────────────────────────────────────────────────────
 - name: PTC01 - Preview operation (no download)
@@ -90,12 +106,16 @@
 - name: PTC03 - Download operation without requisites
   when: (tc_execute is not defined or 'PTC03' in tc_execute) and 'PTC03' not in (tc_skip | default([]))
   block:
+    - name: PTC03 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ptc03: "{{ test_download_dir }}_ptc03"
+
     - name: PTC03 download PTF without requisites
       ibm.power_ibmi.ibmi_download_fix_from_cloud:
         ptf_id: "{{ test_ptf_id }}"
         credentials: "{{ test_credentials }}"
         operation: "download"
-        directory: "{{ test_download_dir }}"
+        directory: "{{ test_download_dir_ptc03 }}"
         include_requisites: false
         clean_directory: true
       register: download_result
@@ -124,7 +144,7 @@
 
     - name: PTC03 verify downloaded save file exists on disk
       ansible.builtin.stat:
-        path: "{{ test_download_dir }}/{{ download_result.download_list[0].file_name }}"
+        path: "{{ test_download_dir_ptc03 }}/{{ download_result.download_list[0].file_name }}"
       register: savefile_stat
       delegate_to: localhost
 
@@ -138,7 +158,7 @@
 
     - name: PTC03 check for cover letter file
       ansible.builtin.stat:
-        path: "{{ test_download_dir }}/Q{{ test_ptf_id }}.MBR"
+        path: "{{ test_download_dir_ptc03 }}/Q{{ test_ptf_id }}.MBR"
       register: coverletter_stat
       delegate_to: localhost
 
@@ -153,7 +173,7 @@
   always:
     - name: PTC03 clean up downloaded files
       ansible.builtin.file:
-        path: "{{ test_download_dir }}"
+        path: "{{ test_download_dir_ptc03 }}"
         state: absent
       delegate_to: localhost
       failed_when: false
@@ -162,16 +182,16 @@
 - name: PTC04 - Download operation with requisites
   when: (tc_execute is not defined or 'PTC04' in tc_execute) and 'PTC04' not in (tc_skip | default([]))
   block:
-    - name: PTC04 create new download directory for requisites test
+    - name: PTC04 set download directory
       ansible.builtin.set_fact:
-        test_download_dir_req: "/tmp/ansible_test_ptf_download_req_{{ ansible_date_time.epoch }}"
+        test_download_dir_ptc04: "{{ test_download_dir }}_ptc04"
 
     - name: PTC04 download PTF with requisites
       ibm.power_ibmi.ibmi_download_fix_from_cloud:
         ptf_id: "{{ test_ptf_id }}"
         credentials: "{{ test_credentials }}"
         operation: "download"
-        directory: "{{ test_download_dir_req }}"
+        directory: "{{ test_download_dir_ptc04 }}"
         include_requisites: true
         clean_directory: true
       register: download_req_result
@@ -195,7 +215,7 @@
   always:
     - name: PTC04 clean up downloaded files
       ansible.builtin.file:
-        path: "{{ test_download_dir_req }}"
+        path: "{{ test_download_dir_ptc04 }}"
         state: absent
       delegate_to: localhost
       failed_when: false
@@ -204,9 +224,13 @@
 - name: PTC05 - Download to existing directory without clean
   when: (tc_execute is not defined or 'PTC05' in tc_execute) and 'PTC05' not in (tc_skip | default([]))
   block:
+    - name: PTC05 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ptc05: "{{ test_download_dir }}_ptc05"
+
     - name: PTC05 create pre-existing test directory
       ansible.builtin.file:
-        path: "{{ test_download_dir }}_existing"
+        path: "{{ test_download_dir_ptc05 }}"
         state: directory
         mode: "0755"
       delegate_to: localhost
@@ -214,7 +238,7 @@
     - name: PTC05 create a dummy file in the directory
       ansible.builtin.copy:
         content: "test content"
-        dest: "{{ test_download_dir }}_existing/dummy.txt"
+        dest: "{{ test_download_dir_ptc05 }}/dummy.txt"
         mode: "0644"
       delegate_to: localhost
 
@@ -223,7 +247,7 @@
         ptf_id: "{{ test_ptf_id }}"
         credentials: "{{ test_credentials }}"
         operation: "download"
-        directory: "{{ test_download_dir }}_existing"
+        directory: "{{ test_download_dir_ptc05 }}"
         include_requisites: false
         clean_directory: false
       register: download_existing_result
@@ -240,7 +264,7 @@
 
     - name: PTC05 verify dummy file was not deleted
       ansible.builtin.stat:
-        path: "{{ test_download_dir }}_existing/dummy.txt"
+        path: "{{ test_download_dir_ptc05 }}/dummy.txt"
       register: dummy_stat
       delegate_to: localhost
 
@@ -254,7 +278,7 @@
   always:
     - name: PTC05 clean up test directory
       ansible.builtin.file:
-        path: "{{ test_download_dir }}_existing"
+        path: "{{ test_download_dir_ptc05 }}"
         state: absent
       delegate_to: localhost
       failed_when: false
@@ -263,9 +287,13 @@
 - name: PTC06 - Download with clean_directory=true (old files deleted)
   when: (tc_execute is not defined or 'PTC06' in tc_execute) and 'PTC06' not in (tc_skip | default([]))
   block:
+    - name: PTC06 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ptc06: "{{ test_download_dir }}_ptc06"
+
     - name: PTC06 create test directory with existing content
       ansible.builtin.file:
-        path: "{{ test_download_dir }}_clean"
+        path: "{{ test_download_dir_ptc06 }}"
         state: directory
         mode: "0755"
       delegate_to: localhost
@@ -273,7 +301,7 @@
     - name: PTC06 create a dummy file to be cleaned
       ansible.builtin.copy:
         content: "test content to be cleaned"
-        dest: "{{ test_download_dir }}_clean/to_be_deleted.txt"
+        dest: "{{ test_download_dir_ptc06 }}/to_be_deleted.txt"
         mode: "0644"
       delegate_to: localhost
 
@@ -282,7 +310,7 @@
         ptf_id: "{{ test_ptf_id }}"
         credentials: "{{ test_credentials }}"
         operation: "download"
-        directory: "{{ test_download_dir }}_clean"
+        directory: "{{ test_download_dir_ptc06 }}"
         include_requisites: false
         clean_directory: true
       register: download_clean_result
@@ -299,7 +327,7 @@
 
     - name: PTC06 verify old dummy file was deleted
       ansible.builtin.stat:
-        path: "{{ test_download_dir }}_clean/to_be_deleted.txt"
+        path: "{{ test_download_dir_ptc06 }}/to_be_deleted.txt"
       register: deleted_stat
       delegate_to: localhost
 
@@ -313,7 +341,582 @@
   always:
     - name: PTC06 clean up test directory
       ansible.builtin.file:
-        path: "{{ test_download_dir }}_clean"
+        path: "{{ test_download_dir_ptc06 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC07 ────────────────────────────────────────────────────────────────────
+- name: PTC07 - Async *SAVF download (wait=false) — polls status until DOWNLOADED
+  when: (tc_execute is not defined or 'PTC07' in tc_execute) and 'PTC07' not in (tc_skip | default([]))
+  block:
+    - name: PTC07 set download directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_ptc07: "{{ test_download_dir }}_ptc07"
+        test_db_ptc07: "{{ test_download_dir }}_ptc07_repo.sqlite3"
+
+    - name: PTC07 start async *SAVF download (wait=false)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc07 }}"
+        delivery_format: "*SAVF"
+        wait: false
+        use_repo_db: true
+        database: "{{ test_db_ptc07 }}"
+      register: async_savf_result
+      delegate_to: localhost
+
+    - name: PTC07 assert module returned DOWNLOADING immediately
+      ansible.builtin.assert:
+        that:
+          - async_savf_result.rc == 0
+          - async_savf_result.download_list is defined
+          - async_savf_result.download_list | length > 0
+          - async_savf_result.download_list[0].download_status == 'DOWNLOADING'
+          - async_savf_result.download_list[0].efd_transaction_id is defined
+          - async_savf_result.download_list[0].efd_transaction_id | length > 0
+        fail_msg: "Async *SAVF launch should have returned DOWNLOADING immediately"
+        success_msg: "Async *SAVF launch returned DOWNLOADING as expected"
+
+    - name: PTC07 assert no PREPARING state was written
+      # *SAVF async skips PREPARING entirely — the EFD handshake
+      # returns download URLs synchronously, so file transfer starts immediately as DOWNLOADING.
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_ptc07 }}
+          "SELECT COUNT(*) FROM download_status
+           WHERE download_status='PREPARING' AND source='cloud';"
+      register: preparing_count_ptc07
+      delegate_to: localhost
+      changed_when: false
+
+    - name: PTC07 assert zero PREPARING rows
+      ansible.builtin.assert:
+        that:
+          - preparing_count_ptc07.stdout | trim == '0'
+        fail_msg: "*SAVF async must not write a PREPARING row — found {{ preparing_count_ptc07.stdout | trim }}"
+        success_msg: "Confirmed: no PREPARING row written for *SAVF async path"
+
+    - name: PTC07 display async *SAVF initial result
+      ansible.builtin.debug:
+        var: async_savf_result
+
+  always:
+    - name: PTC07 poll status until DOWNLOADED or FAILED (max 20 retries x 30s = 10 min)
+      # Must wait for background file transfer to complete before removing the directory.
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ async_savf_result.download_list[0].efd_transaction_id }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_ptc07 }}"
+      register: savf_status_ptc07
+      delegate_to: localhost
+      until: >
+        savf_status_ptc07.status_list | length > 0 and
+        savf_status_ptc07.status_list[0].download_status in ['DOWNLOADED', 'FAILED']
+      retries: 20
+      delay: 30
+      failed_when: false
+      when: async_savf_result is defined and async_savf_result.rc is defined and async_savf_result.rc == 0
+
+    - name: PTC07 assert async *SAVF download completed successfully
+      ansible.builtin.assert:
+        that:
+          - savf_status_ptc07.status_list[0].download_status == 'DOWNLOADED'
+        fail_msg: >
+          Async *SAVF download did not complete —
+          final status: {{ savf_status_ptc07.status_list[0].download_status }}
+        success_msg: "Async *SAVF download completed with status DOWNLOADED"
+      when: savf_status_ptc07 is defined and savf_status_ptc07.status_list is defined
+
+    - name: PTC07 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc07 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: PTC07 clean up test database
+      ansible.builtin.file:
+        path: "{{ test_db_ptc07 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC08 ────────────────────────────────────────────────────────────────────
+- name: PTC08 - Sync *SAVF with use_repo_db=true + co-req — DOWNLOADED record + 2 single_ptf_info rows
+  # Downloads SJ11231 with include_requisites=true to pull in co-req SJ11230.
+  # Verifies the download_status DB record and that single_ptf_info has one row
+  # per downloaded PTF (primary + co-req).
+  when: (tc_execute is not defined or 'PTC08' in tc_execute) and 'PTC08' not in (tc_skip | default([]))
+  block:
+    - name: PTC08 set download directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_ptc08: "{{ test_download_dir }}_ptc08"
+        test_db_ptc08: "{{ test_download_dir }}_ptc08_repo.sqlite3"
+
+    - name: PTC08 sync *SAVF download with co-req and repo DB recording
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_with_coreq }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc08 }}"
+        delivery_format: "*SAVF"
+        include_requisites: true
+        wait: true
+        use_repo_db: true
+        database: "{{ test_db_ptc08 }}"
+      register: repo_savf_result
+      delegate_to: localhost
+
+    - name: PTC08 assert download succeeded with both PTFs
+      ansible.builtin.assert:
+        that:
+          - repo_savf_result.rc == 0
+          - repo_savf_result.download_list is defined
+          - repo_savf_result.download_list | length >= 2
+          - repo_savf_result.entitlement_verified == true
+        fail_msg: >
+          Sync *SAVF with use_repo_db=true and co-req failed —
+          expected >= 2 entries in download_list,
+          got {{ repo_savf_result.download_list | length }}
+        success_msg: >
+          Sync *SAVF with use_repo_db=true succeeded —
+          {{ repo_savf_result.download_list | length }} PTF(s) downloaded
+
+    - name: PTC08 assert download_status DB record is DOWNLOADED
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_ptc08 }}
+          "SELECT download_status FROM download_status
+           WHERE source='cloud' LIMIT 1;"
+      register: db_status_ptc08
+      delegate_to: localhost
+      changed_when: false
+
+    - name: PTC08 assert DB status is DOWNLOADED
+      ansible.builtin.assert:
+        that:
+          - db_status_ptc08.stdout | trim == 'DOWNLOADED'
+        fail_msg: "DB download_status should be DOWNLOADED, got: {{ db_status_ptc08.stdout | trim }}"
+        success_msg: "DB download_status is DOWNLOADED as expected"
+
+    - name: PTC08 assert single_ptf_info has one row per downloaded PTF
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_ptc08 }}
+          "SELECT COUNT(*) FROM single_ptf_info WHERE source='cloud';"
+      register: ptf_info_count_ptc08
+      delegate_to: localhost
+      changed_when: false
+
+    - name: PTC08 assert two single_ptf_info rows (primary + co-req)
+      ansible.builtin.assert:
+        that:
+          - ptf_info_count_ptc08.stdout | trim | int >= 2
+        fail_msg: >
+          single_ptf_info should have >= 2 rows
+          ({{ test_ptf_with_coreq }} + {{ test_coreq_ptf_id }}),
+          got: {{ ptf_info_count_ptc08.stdout | trim }}
+        success_msg: >
+          single_ptf_info has {{ ptf_info_count_ptc08.stdout | trim }} rows —
+          one each for {{ test_ptf_with_coreq }} and {{ test_coreq_ptf_id }}
+
+    - name: PTC08 display repo result
+      ansible.builtin.debug:
+        var: repo_savf_result
+
+  always:
+    - name: PTC08 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc08 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: PTC08 clean up test database
+      ansible.builtin.file:
+        path: "{{ test_db_ptc08 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC09 ────────────────────────────────────────────────────────────────────
+- name: PTC09 - Async *IMAGE individual PTF (wait=false) — polls status until DOWNLOADED
+  # NOTE: Long-running — requires EFD ISO build time before file download begins.
+  # Exclude from BAT; run in overnight CI or manually.
+  when: (tc_execute is not defined or 'PTC09' in tc_execute) and 'PTC09' not in (tc_skip | default([]))
+  block:
+    - name: PTC09 set download directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_ptc09: "{{ test_download_dir }}_ptc09"
+        test_db_ptc09: "{{ test_download_dir }}_ptc09_repo.sqlite3"
+
+    - name: PTC09 start async *IMAGE individual PTF order (default wait=false)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc09 }}"
+        delivery_format: "*IMAGE"
+        use_repo_db: true
+        database: "{{ test_db_ptc09 }}"
+      register: async_image_result
+      delegate_to: localhost
+
+    - name: PTC09 assert module returned PREPARING immediately
+      ansible.builtin.assert:
+        that:
+          - async_image_result.rc == 0
+          - async_image_result.download_list is defined
+          - async_image_result.download_list | length > 0
+          - async_image_result.download_list[0].download_status == 'PREPARING'
+          - async_image_result.download_list[0].efd_transaction_id is defined
+          - async_image_result.download_list[0].efd_transaction_id | length > 0
+        fail_msg: "Async *IMAGE individual PTF should have returned PREPARING immediately"
+        success_msg: "Async *IMAGE individual PTF returned PREPARING as expected"
+
+    - name: PTC09 assert DB record written with PREPARING status
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_ptc09 }}
+          "SELECT download_status FROM download_status
+           WHERE order_id='{{ async_image_result.download_list[0].efd_transaction_id }}'
+           AND source='cloud';"
+      register: db_status_ptc09
+      delegate_to: localhost
+      changed_when: false
+
+    - name: PTC09 assert DB status is PREPARING
+      ansible.builtin.assert:
+        that:
+          - db_status_ptc09.stdout | trim == 'PREPARING'
+        fail_msg: "DB record should be PREPARING, got: {{ db_status_ptc09.stdout | trim }}"
+        success_msg: "DB record is PREPARING as expected"
+
+    - name: PTC09 display async *IMAGE individual PTF initial result
+      ansible.builtin.debug:
+        var: async_image_result
+
+  always:
+    - name: PTC09 poll status until DOWNLOADED or FAILED (max 20 retries x 60s = 20 min)
+      # *IMAGE requires EFD ISO build time before files are available — longer delay than *SAVF.
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ async_image_result.download_list[0].efd_transaction_id }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_ptc09 }}"
+      register: image_status_ptc09
+      delegate_to: localhost
+      until: >
+        image_status_ptc09.status_list | length > 0 and
+        image_status_ptc09.status_list[0].download_status in ['DOWNLOADED', 'FAILED']
+      retries: 20
+      delay: 60
+      failed_when: false
+      when: async_image_result is defined and async_image_result.rc is defined and async_image_result.rc == 0
+
+    - name: PTC09 assert async *IMAGE individual PTF download completed successfully
+      ansible.builtin.assert:
+        that:
+          - image_status_ptc09.status_list[0].download_status == 'DOWNLOADED'
+        fail_msg: >
+          Async *IMAGE individual PTF did not complete —
+          final status: {{ image_status_ptc09.status_list[0].download_status }}
+        success_msg: "Async *IMAGE individual PTF completed with status DOWNLOADED"
+      when: image_status_ptc09 is defined and image_status_ptc09.status_list is defined
+
+    - name: PTC09 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc09 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: PTC09 clean up test database
+      ansible.builtin.file:
+        path: "{{ test_db_ptc09 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC10 ────────────────────────────────────────────────────────────────────
+- name: PTC10 - Sync *IMAGE individual PTF (wait=true) — .BIN file present, no group_level
+  # NOTE: Long-running — requires EFD ISO build time before download begins.
+  # Exclude from BAT; run in overnight CI or manually.
+  when: (tc_execute is not defined or 'PTC10' in tc_execute) and 'PTC10' not in (tc_skip | default([]))
+  block:
+    - name: PTC10 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ptc10: "{{ test_download_dir }}_ptc10"
+
+    - name: PTC10 sync *IMAGE individual PTF download (wait=true)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc10 }}"
+        delivery_format: "*IMAGE"
+        wait: true
+      register: sync_image_result
+      delegate_to: localhost
+
+    - name: PTC10 assert sync *IMAGE individual PTF download succeeded
+      ansible.builtin.assert:
+        that:
+          - sync_image_result.rc == 0
+          - sync_image_result.download_list is defined
+          - sync_image_result.download_list | length >= 1
+          - sync_image_result.download_list[0].ptf_id == test_ptf_id
+          - sync_image_result.download_list[0].delivery_format == '*IMAGE'
+          - sync_image_result.download_list[0].file_name is defined
+          - sync_image_result.download_list[0].file_name | upper | regex_search('\\.BIN$') is not none
+        fail_msg: "Sync *IMAGE individual PTF download failed or returned unexpected shape"
+        success_msg: "Sync *IMAGE individual PTF download succeeded"
+
+    - name: PTC10 verify each .BIN file exists on disk and is non-empty
+      ansible.builtin.stat:
+        path: "{{ test_download_dir_ptc10 }}/{{ item.file_name }}"
+      register: bin_stat_ptc10
+      loop: "{{ sync_image_result.download_list }}"
+      delegate_to: localhost
+
+    - name: PTC10 assert each .BIN file exists
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+          - item.stat.size > 0
+        fail_msg: ".BIN file {{ item.item.file_name }} does not exist or is empty"
+        success_msg: ".BIN file {{ item.item.file_name }} exists ({{ item.stat.size }} bytes)"
+      loop: "{{ bin_stat_ptc10.results }}"
+
+    - name: PTC10 display sync *IMAGE individual PTF result
+      ansible.builtin.debug:
+        var: sync_image_result
+
+  always:
+    - name: PTC10 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc10 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC11 ────────────────────────────────────────────────────────────────────
+- name: PTC11 - Async *IMAGE PTF group SF99960 (wait=false) — polls status until DOWNLOADED
+  # NOTE: Long-running — group PTF ISO build + image download; exclude from BAT.
+  when: (tc_execute is not defined or 'PTC11' in tc_execute) and 'PTC11' not in (tc_skip | default([]))
+  block:
+    - name: PTC11 set download directory and database path
+      ansible.builtin.set_fact:
+        test_download_dir_ptc11: "{{ test_download_dir }}_ptc11"
+        test_db_ptc11: "{{ test_download_dir }}_ptc11_repo.sqlite3"
+
+    - name: PTC11 start async *IMAGE PTF group order (wait=false)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_group_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc11 }}"
+        delivery_format: "*IMAGE"
+        wait: false
+        use_repo_db: true
+        database: "{{ test_db_ptc11 }}"
+      register: async_group_result
+      delegate_to: localhost
+
+    - name: PTC11 assert module returned PREPARING immediately
+      ansible.builtin.assert:
+        that:
+          - async_group_result.rc == 0
+          - async_group_result.download_list is defined
+          - async_group_result.download_list | length > 0
+          - async_group_result.download_list[0].download_status == 'PREPARING'
+          - async_group_result.download_list[0].ptf_id == test_group_ptf_id
+          - async_group_result.download_list[0].efd_transaction_id is defined
+          - async_group_result.download_list[0].efd_transaction_id | length > 0
+        fail_msg: "Async *IMAGE group should have returned PREPARING with group ptf_id"
+        success_msg: "Async *IMAGE group returned PREPARING as expected"
+
+    - name: PTC11 assert DB record written for group with PREPARING status
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_ptc11 }}
+          "SELECT download_status || '|' || ptf_group_number FROM download_status
+           WHERE order_id='{{ async_group_result.download_list[0].efd_transaction_id }}'
+           AND source='cloud';"
+      register: db_group_ptc11
+      delegate_to: localhost
+      changed_when: false
+
+    - name: PTC11 assert DB group row is correct
+      ansible.builtin.assert:
+        that:
+          - "'PREPARING' in db_group_ptc11.stdout"
+          - "test_group_ptf_id in db_group_ptc11.stdout"
+        fail_msg: >
+          DB should show PREPARING|{{ test_group_ptf_id }},
+          got: {{ db_group_ptc11.stdout | trim }}
+        success_msg: "DB group record is PREPARING for {{ test_group_ptf_id }}"
+
+    - name: PTC11 display async *IMAGE group initial result
+      ansible.builtin.debug:
+        var: async_group_result
+
+  always:
+    - name: PTC11 poll status until DOWNLOADED or FAILED (max 30 retries x 60s = 30 min)
+      # Group PTF ISO builds are typically larger than individual PTFs — allow extra retries.
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ async_group_result.download_list[0].efd_transaction_id }}"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_ptc11 }}"
+      register: group_status_ptc11
+      delegate_to: localhost
+      until: >
+        group_status_ptc11.status_list | length > 0 and
+        group_status_ptc11.status_list[0].download_status in ['DOWNLOADED', 'FAILED']
+      retries: 30
+      delay: 60
+      failed_when: false
+      when: async_group_result is defined and async_group_result.rc is defined and async_group_result.rc == 0
+
+    - name: PTC11 assert group download completed successfully
+      ansible.builtin.assert:
+        that:
+          - group_status_ptc11.status_list[0].download_status == 'DOWNLOADED'
+        fail_msg: >
+          Async *IMAGE group download did not complete —
+          final status: {{ group_status_ptc11.status_list[0].download_status }}
+        success_msg: "Async *IMAGE group download completed with status DOWNLOADED"
+      when: group_status_ptc11 is defined and group_status_ptc11.status_list is defined
+
+    - name: PTC11 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc11 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+    - name: PTC11 clean up test database
+      ansible.builtin.file:
+        path: "{{ test_db_ptc11 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── PTC12 ────────────────────────────────────────────────────────────────────
+- name: PTC12 - Sync *IMAGE PTF group SF99960 (wait=true) — .BIN file(s) + readme + group_level
+  # NOTE: Long-running — group PTF ISO build + image download; exclude from BAT.
+  # A PTF group download typically produces one .BIN image volume, but may produce
+  # more than one for large groups.  The test asserts >= 1 .BIN in download_list.
+  when: (tc_execute is not defined or 'PTC12' in tc_execute) and 'PTC12' not in (tc_skip | default([]))
+  block:
+    - name: PTC12 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ptc12: "{{ test_download_dir }}_ptc12"
+
+    - name: PTC12 sync *IMAGE PTF group download (wait=true)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_group_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ptc12 }}"
+        delivery_format: "*IMAGE"
+        wait: true
+      register: sync_group_result
+      delegate_to: localhost
+
+    - name: PTC12 assert sync *IMAGE group download succeeded
+      ansible.builtin.assert:
+        that:
+          - sync_group_result.rc == 0
+          - sync_group_result.download_list is defined
+          - sync_group_result.download_list | length >= 1
+        fail_msg: "Sync *IMAGE group download failed"
+        success_msg: "Sync *IMAGE group download succeeded"
+
+    - name: PTC12 assert all download_list entries share the group PTF ID
+      ansible.builtin.assert:
+        that:
+          - item.ptf_id == test_group_ptf_id
+        fail_msg: "download_list entry ptf_id should be {{ test_group_ptf_id }}, got: {{ item.ptf_id }}"
+        success_msg: "download_list entry ptf_id is {{ test_group_ptf_id }}"
+      loop: "{{ sync_group_result.download_list }}"
+
+    - name: PTC12 assert all download_list entries have delivery_format *IMAGE
+      ansible.builtin.assert:
+        that:
+          - item.delivery_format == '*IMAGE'
+        fail_msg: "download_list entry delivery_format should be *IMAGE, got: {{ item.delivery_format }}"
+        success_msg: "download_list entry delivery_format is *IMAGE"
+      loop: "{{ sync_group_result.download_list }}"
+
+    - name: PTC12 assert all download_list file_names end in .BIN
+      # Each download_list entry corresponds to one .BIN image volume.
+      # Typically one volume; large groups may produce more than one.
+      ansible.builtin.assert:
+        that:
+          - item.file_name | upper | regex_search('\\.BIN$') is not none
+        fail_msg: "download_list entry file_name should be a .BIN volume, got: {{ item.file_name }}"
+        success_msg: "{{ item.file_name }} is a .BIN volume"
+      loop: "{{ sync_group_result.download_list }}"
+
+    - name: PTC12 verify each .BIN file exists on disk and is non-empty
+      ansible.builtin.stat:
+        path: "{{ test_download_dir_ptc12 }}/{{ item.file_name }}"
+      register: bin_stat_ptc12
+      loop: "{{ sync_group_result.download_list }}"
+      delegate_to: localhost
+
+    - name: PTC12 assert each .BIN file exists
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.isreg
+          - item.stat.size > 0
+        fail_msg: ".BIN file {{ item.item.file_name }} does not exist or is empty"
+        success_msg: ".BIN file {{ item.item.file_name }} exists ({{ item.stat.size }} bytes)"
+      loop: "{{ bin_stat_ptc12.results }}"
+
+    - name: PTC12 find readme .TXT file in download directory
+      ansible.builtin.find:
+        paths: "{{ test_download_dir_ptc12 }}"
+        patterns: "*.TXT"
+        file_type: file
+      register: txt_files_ptc12
+      delegate_to: localhost
+
+    - name: PTC12 assert readme .TXT file was downloaded
+      # The "data/readme" entry is downloaded for metadata extraction
+      # even though it does not produce a download_list entry.
+      ansible.builtin.assert:
+        that:
+          - txt_files_ptc12.files | length >= 1
+        fail_msg: "No .TXT readme file found in {{ test_download_dir_ptc12 }}"
+        success_msg: "README .TXT present: {{ txt_files_ptc12.files | map(attribute='path') | list }}"
+
+    - name: PTC12 assert group_level is populated in download_list entries
+      # Group PTF readme contains a "Group PTF Ordered" section;
+      # parse_group_level_from_txt() extracts the level into group_level.
+      ansible.builtin.assert:
+        that:
+          - sync_group_result.download_list[0].group_level is defined
+          - sync_group_result.download_list[0].group_level | string | length > 0
+        fail_msg: "group_level should be populated for PTF group download_list entries"
+        success_msg: "group_level populated: {{ sync_group_result.download_list[0].group_level }}"
+
+    - name: PTC12 display sync *IMAGE group download result
+      ansible.builtin.debug:
+        var: sync_group_result
+
+  always:
+    - name: PTC12 clean up download directory
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ptc12 }}"
         state: absent
       delegate_to: localhost
       failed_when: false

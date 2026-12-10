@@ -161,7 +161,7 @@ from ansible.module_utils.basic import AnsibleModule
 import sqlite3
 import datetime
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 
 def main():
@@ -183,7 +183,6 @@ def main():
     result = dict(
         sql=sql,
         database=database,
-        sqlite3Version=sqlite3.version,
         sqlite3Runtime=sqlite3.sqlite_version,
     )
 

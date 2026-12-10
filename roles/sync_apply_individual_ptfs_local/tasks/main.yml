@@ -6,25 +6,20 @@
     sync_apply_individual_ptfs_local_coverletter_list: []
     sync_apply_individual_ptfs_local_dest_file_list: []
 
-# Assumption is that both the save file and associated cover letter are downloaded to a common source directory
-# on the local host such as with module ibmi_download_fix_from_cloud.
-# The save files are typically copied to the QGPL library on the target IBM i (default location), but another
-# library may be designated. The cover letter is transferred as a member of QAPZCOVER.FILE in GPL library.
-# The sync'ed files are expected to have the following file name format:
-#     Save file destination (GPL library example): /QSYS.LIB/QGPL.LIB/Q<ptf_id>.FILE
-#     Cover letter is a member of QAPZCOVER.FILE in QGPL at: /QSYS.LIB/QGPL.LIB/QAPZCOVER.FILE/Q<ptf_id>.MBR
+# file_path in the not_loaded_list entries is the full path to the save file
+# (e.g. /tmp/ptf_repo/SJ08667/QSJ08667.FILE), as returned by ibmi_download_fix_from_cloud.
+# The cover letter path is derived by replacing the .FILE extension with .MBR.
+# This matches the convention used by the sibling role sync_apply_individual_ptfs.
 
 - name: Compose savefile list and coverletter list for copying the files
   ansible.builtin.set_fact:
     sync_apply_individual_ptfs_local_savefile_list: >-
       {{ sync_apply_individual_ptfs_local_savefile_list | default([]) +
-      [[not_loaded_list_var.file_path, not_loaded_list_var.file_name] |
-      ansible.builtin.path_join] }}
+      [not_loaded_list_var.file_path] }}
     sync_apply_individual_ptfs_local_coverletter_list: >-
       {{ sync_apply_individual_ptfs_local_coverletter_list | default([]) +
-      [not_loaded_list_var | combine({'src': [not_loaded_list_var.file_path,
-      not_loaded_list_var.file_name | ansible.builtin.splitext | first + '.MBR'] |
-      ansible.builtin.path_join})] }}
+      [not_loaded_list_var | combine({'src':
+        not_loaded_list_var.file_path | regex_replace('\.FILE$', '.MBR')})] }}
   loop: "{{ sync_apply_individual_ptfs_local_not_loaded_list }}"
   loop_control:
     loop_var: not_loaded_list_var

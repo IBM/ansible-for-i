@@ -1,0 +1,96 @@
+---
+# Integration tests for role sync_apply_individual_ptfs
+# Copyright (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC selection usage (set in tests/integration/integration_config.yml):
+#   tc_execute: optional list of TC IDs to run  (e.g. ['PTC01','NTC02']) — only those TCs run
+#   tc_skip:    optional list of TC IDs to skip (e.g. ['PTC03']) — everything else runs
+#   If neither variable is defined, all TCs run (default behaviour).
+#
+# Positive TCs: PTC01–PTC03  (positive_tests.yml)
+# Negative TCs: NTC01–NTC02  (negative_tests.yml)
+#
+# BAT subset — see bat_execute.yml:
+#   NTC02 (empty lists, no IBM i side-effects)
+#   All other TCs require a live IBM i system with PTF entitlement.
+#
+# Test topology
+#   The role copies PTF save files from a "repo server" (the host that holds the
+#   downloaded files, role variable sync_apply_individual_ptfs_src_host) to the IBM i
+#   test host (the inventory host, "testhost"), then loads and applies them.
+#   The repo server is selected with the optional integration_config.yml variable
+#   repo_server (default: localhost, i.e. the Linux ansible control node).
+#   Only the localhost repo server is covered at present.
+#   TODO: add a case with a separate IBM i repo server (needs a 2nd IBM i node).
+#
+# Repo server requirements
+#   The role uses ibmi_synchronize_files, which runs on the repo server and uses paramiko with
+#   SSH key access to the IBM i test host. The key file is taken from the optional
+#   integration_config.yml variable ibmi_ssh_private_key_file (set by Jenkins); when it is not
+#   set the module default (~/.ssh/id_rsa) is used.
+#
+# Cloud (EFD) machine credentials for the initial PTF download are derived at
+# run time from the IBM i test host using ibmi_facts, so no serial number needs
+# to be supplied by hand or by Jenkins:
+#   machine_model / machine_type / serial_number  <- system_status
+#   country                                       <- system_values QCNTRYID
+# ibmi_facts returns MACHINE_MODEL and SERIAL_NUMBER with a leading blank
+# (e.g. ' HEX', ' 1355A28'), so the values are trimmed.
+# The facts are only gathered and the PTF is only downloaded when a PTC will run
+# (test_need_ptf_download); the resulting test_credentials fact is used by
+# positive_tests.yml.
+
+- name: Set repo server and determine whether a PTF download (and cloud credentials) is needed
+  ansible.builtin.set_fact:
+    test_repo_server: "{{ repo_server | default('localhost') }}"
+    test_need_ptf_download: >-
+      {{
+        (tc_execute is not defined or tc_execute | select('match', '^PTC') | list | length > 0)
+        and not (tc_skip | default([]) | select('match', '^PTC') | list | length == 3)
+      }}
+
+- name: Derive cloud machine credentials from the IBM i test host
+  when: test_need_ptf_download | bool
+  block:
+    - name: Gather IBM i system status facts for cloud credentials
+      ibm.power_ibmi.ibmi_facts:
+        filter: system_status
+      register: cloud_creds_status
+
+    - name: Gather IBM i system values facts for cloud credentials
+      ibm.power_ibmi.ibmi_facts:
+        filter: system_values
+      register: cloud_creds_values
+
+    - name: Set cloud machine credentials
+      ansible.builtin.set_fact:
+        test_credentials:
+          machine_model: "{{ cloud_creds_status.ansible_facts.system_status.MACHINE_MODEL | trim }}"
+          machine_type: "{{ cloud_creds_status.ansible_facts.system_status.MACHINE_TYPE | trim }}"
+          serial_number: "{{ cloud_creds_status.ansible_facts.system_status.SERIAL_NUMBER | trim }}"
+          country: "{{ cloud_creds_values.ansible_facts.system_values.QCNTRYID | trim }}"
+
+    - name: Assert derived cloud machine credentials look valid
+      ansible.builtin.assert:
+        that:
+          - test_credentials.machine_model | length > 0
+          - test_credentials.machine_type | length == 4
+          - test_credentials.serial_number | length == 7
+          - test_credentials.country | length == 2
+        fail_msg: "Could not derive valid cloud machine credentials from ibmi_facts"
+        success_msg: "Derived cloud machine credentials from ibmi_facts"
+
+# module_defaults pass the Jenkins SSH key file to every ibmi_synchronize_files call made by
+# the role under test (and by the tests themselves). omit leaves the module default in place.
+# module_defaults is not valid on include_tasks, so it is set on a block around the includes.
+- name: Run test cases with the SSH key file for ibmi_synchronize_files
+  module_defaults:
+    ibm.power_ibmi.ibmi_synchronize_files:
+      private_key: "{{ ibmi_ssh_private_key_file | default(omit) }}"
+  block:
+    - name: Include positive test cases
+      ansible.builtin.include_tasks: positive_tests.yml
+
+    - name: Include negative test cases
+      ansible.builtin.include_tasks: negative_tests.yml

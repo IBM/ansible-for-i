@@ -1,0 +1,6 @@
+---
+# Default values for download_individual_ptfs_cloud
+download_individual_ptfs_cloud_download_server: localhost
+download_individual_ptfs_cloud_use_repo_db: true
+download_individual_ptfs_cloud_include_requisites: false
+download_individual_ptfs_cloud_database: '~/ibmi_ansible/fix_management/repo.sqlite3'

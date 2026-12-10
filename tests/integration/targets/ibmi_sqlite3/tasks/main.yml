@@ -36,7 +36,6 @@
             - dsps_param_result_0.row_changed == -1
             - dsps_param_result_0.sql == "CREATE TABLE PTFINFO (ID, PRODUCT, VRM, CHECKSUM)"
             - dsps_param_result_0.sqlite3Runtime is defined
-            - dsps_param_result_0.sqlite3Version is defined
             - dsps_param_result_0.start is defined
 
   - name: TC02 - insert records
@@ -65,7 +64,6 @@
             - dsps_param_result_1.row_changed == 2
             - dsps_param_result_1.sql == "INSERT INTO PTFINFO (ID, PRODUCT, VRM, CHECKSUM) VALUES (:ID, :PRODUCT, :VRM, :CHECKSUM)"
             - dsps_param_result_1.sqlite3Runtime is defined
-            - dsps_param_result_1.sqlite3Version is defined
             - dsps_param_result_1.start is defined
             - dsps_param_result_1.parameters[0].ID == "SI69375"
             - dsps_param_result_1.parameters[0].PRODUCT == "5770UME"
@@ -101,7 +99,6 @@
             - dsps_param_result_2.row_changed == -1
             - dsps_param_result_2.sql == "SELECT * FROM PTFINFO WHERE ID = :ID"
             - dsps_param_result_2.sqlite3Runtime is defined
-            - dsps_param_result_2.sqlite3Version is defined
             - dsps_param_result_2.start is defined
             - dsps_param_result_2.parameters[0].ID == "SI69379" 
             - dsps_param_result_2.rows is defined
@@ -131,7 +128,6 @@
             - dsps_param_result_3.row_changed == 1
             - dsps_param_result_3.sql == "UPDATE PTFINFO SET CHECKSUM=:CHECKSUM WHERE ID=:ID"
             - dsps_param_result_3.sqlite3Runtime is defined
-            - dsps_param_result_3.sqlite3Version is defined
             - dsps_param_result_3.start is defined
             - dsps_param_result_3.parameters[0].CHECKSUM == "abc123"
             - dsps_param_result_3.parameters[0].ID == "SI69379"
@@ -161,7 +157,6 @@
             - dsps_param_result_4.row_changed == 1
             - dsps_param_result_4.sql == "DELETE FROM PTFINFO WHERE ID=:ID"
             - dsps_param_result_4.sqlite3Runtime is defined
-            - dsps_param_result_4.sqlite3Version is defined
             - dsps_param_result_4.start is defined
             - dsps_param_result_4.parameters[0].ID == "SI69379" 
 
@@ -186,7 +181,6 @@
             - dsps_param_result_5.database == "/tmp/testdb.sqlite3"
             - dsps_param_result_5.sql == "INSERT INTO NONEXIST (ID, PRODUCT, VRM, CHECKSUM) VALUES (:ID, :PRODUCT, :VRM, :CHECKSUM)"
             - dsps_param_result_5.sqlite3Runtime is defined
-            - dsps_param_result_5.sqlite3Version is defined
             - dsps_param_result_5.parameters is defined
 
   - name: TC07 - neg - create a table that already exists
@@ -207,7 +201,6 @@
             - dsps_param_result_6.database == "/tmp/testdb.sqlite3"
             - dsps_param_result_6.sql == "CREATE TABLE PTFINFO (ID, PRODUCT, VRM, CHECKSUM)"
             - dsps_param_result_6.sqlite3Runtime is defined
-            - dsps_param_result_6.sqlite3Version is defined
 
   - name: TC08 - neg - execute more than 1 statement at a time
     when: (tc_execute is not defined or 'TC08' in tc_execute) and 'TC08' not in (tc_skip | default([]))

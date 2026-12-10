@@ -1,0 +1,134 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# download_cloud_individual_ptf_with_status.yml
+#
+# Description:
+#   Download an individual PTF from the EFD cloud as a save file using the async
+#   path (delivery_format='*SAVF', wait=false), then poll inline until the download
+#   reaches DOWNLOADED or the poll budget is exhausted.
+#
+#   This combines the async start and the status check in one playbook run, so it is
+#   suitable for interactive use without a separate scheduler job.  For downloads that
+#   may take much longer than the poll budget, use download_cloud_apply_individual_ptfs.yml
+#   (synchronous, wait=true) or start with download_cloud_apply_individual_ptfs.yml and
+#   then run check_cloud_download_status.yml as a scheduler job.
+#
+#   Steps:
+#     1. Start async save-file download — returns immediately with
+#        download_status=DOWNLOADING and a batch_sentinel path.
+#     2. Poll ibmi_download_fix_from_cloud_status until the download reaches
+#        DOWNLOADED or FAILED, or the poll budget is exhausted.
+#     3. Display the final status.
+#
+# Parameters:
+#   ptf_id        -- Individual PTF ID to download (e.g. 'SJ08500').
+#   credentials   -- Credentials dict to validate PTF entitlement for the target:
+#                    {
+#                      'machine_model': 'HEX',
+#                      'machine_type' : '9080',
+#                      'serial_number': '9999A99',
+#                      'country'      : 'US'
+#                    }
+#   directory     -- Control-node directory to download the save file to.
+#   requisites    -- Include requisite PTFs. Default: false.
+#   database      -- Path to the SQLite3 repo database on the control node.
+#                    Default: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+#   poll_retries  -- Number of polling attempts before giving up. Each attempt
+#                    waits poll_delay seconds. Default: 10.
+#   poll_delay    -- Seconds between each status poll attempt. Default: 60.
+#
+# Command examples:
+#   # Minimal:
+#   ansible-playbook download_cloud_individual_ptf_with_status.yml \
+#     -l laptop -i hosts_ibmi.ini \
+#     -e "{'ptf_id': 'SJ08500',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo/SJ08500'}"
+#
+#   # With requisites and custom poll budget:
+#   ansible-playbook download_cloud_individual_ptf_with_status.yml \
+#     -l laptop -i hosts_ibmi.ini \
+#     -e "{'ptf_id': 'SJ08500',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo/SJ08500',
+#          'requisites': true,
+#          'poll_retries': 20,
+#          'poll_delay': 30}"
+
+---
+- name: Async save-file download of individual PTF from EFD cloud with inline status poll
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Start async save-file download of individual PTF (wait=false)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ ptf_id }}"
+        credentials: "{{ credentials }}"
+        directory: "{{ directory }}"
+        delivery_format: '*SAVF'
+        wait: false
+        use_repo_db: true
+        include_requisites: "{{ requisites | default(false) }}"
+        database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+      register: async_start_result
+      delegate_to: localhost
+
+    - name: Display async start result
+      ansible.builtin.debug:
+        msg: "{{ async_start_result }}"
+
+    - name: Fail if no download entry was returned
+      when: async_start_result.download_list | length == 0
+      ansible.builtin.fail:
+        msg: "ibmi_download_fix_from_cloud returned an empty download_list — cannot continue."
+
+    - name: Set efd_transaction_id from async start result
+      ansible.builtin.set_fact:
+        async_txn_id: "{{ async_start_result.download_list[0].efd_transaction_id }}"
+
+    - name: Poll download status until DOWNLOADED or FAILED
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "{{ async_txn_id }}"
+        credentials: "{{ credentials }}"
+        database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+      register: poll_result
+      delegate_to: localhost
+      retries: "{{ poll_retries | default(10) }}"
+      delay: "{{ poll_delay | default(60) }}"
+      failed_when: false
+      until: >-
+        poll_result.status_list is defined and
+        poll_result.status_list | length > 0 and
+        poll_result.status_list[0].download_status in ('DOWNLOADED', 'FAILED')
+
+    - name: Display final poll result
+      ansible.builtin.debug:
+        msg: "{{ poll_result }}"
+
+    - name: Report outcome
+      ansible.builtin.debug:
+        msg: >-
+          {% set s = poll_result.status_list[0] %}
+          {% if s.download_status == 'DOWNLOADED' %}
+          SUCCESS: {{ ptf_id }} downloaded to {{ s.file_path }}
+          (efd_transaction_id={{ async_txn_id }}).
+          {% elif s.download_status == 'FAILED' %}
+          FAILED: {{ ptf_id }} download failed
+          (efd_transaction_id={{ async_txn_id }}).
+          {% else %}
+          TIMEOUT: download still in status {{ s.download_status }} after all poll
+          attempts. Run check_cloud_download_status.yml later to continue tracking.
+          {% endif %}
+
+    - name: Fail the play if download ended in FAILED state
+      when: poll_result.status_list[0].download_status == 'FAILED'
+      ansible.builtin.fail:
+        msg: >-
+          Download FAILED for ptf_id={{ ptf_id }}
+          efd_transaction_id={{ async_txn_id }}.
+          Check the .error sentinel file in {{ directory }} for details.

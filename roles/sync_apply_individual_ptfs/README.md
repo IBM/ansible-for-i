@@ -8,9 +8,9 @@ Role Variables
 
 | Variable                                           | Type          | Description                                                                      |
 |----------------------------------------------------|---------------|----------------------------------------------------------------------------------|
-| `sync_apply_individual_ptfs_not_loaded_list`       | list          | The not loaded ptfs' information list. ptf_id, product, file_name and file_path are required.  |
-| `sync_apply_individual_ptfs_already_loaded_list`   | list          | The already loaded ptfs' information list. ptf_id and product are required.  |
-| `sync_apply_individual_ptfs_src_host`              | str           | The system that has the src ptf savfs, which will be transferred to the target system.|
+| `sync_apply_individual_ptfs_not_loaded_list`       | list          | The not loaded ptfs' information list. `ptf_id`, `product`, `file_name`, `file_path` are required. The cover letter location is inferred from `file_path`: when it is under `/qsys.lib` (IBM i repo server, as returned by `ibmi_download_fix`) the cover letter is the `Q<ptf_id>` member of `/qsys.lib/qgpl.lib/qapzcover.file/` on the repo server; otherwise (e.g. a Linux repo server or control node, as returned by `ibmi_download_fix_from_cloud`) the cover letter is the `.MBR` file next to the `.FILE` save file named by `file_path`. |
+| `sync_apply_individual_ptfs_already_loaded_list`   | list          | The already loaded ptfs' information list. `ptf_id` and `product` are required.  |
+| `sync_apply_individual_ptfs_src_host`              | str           | The system that has the src ptf savfs, which will be transferred to the target system. |
 | `sync_apply_individual_ptfs_dest`                  | str           | The library that savfs would be transferred to. The default is "/qsys.lib/qgpl.lib".  |
 | `sync_apply_individual_ptfs_delete`                | bool          | Whether or not to delete the PTF install savf after apply. The default is True.  |
 | `sync_apply_individual_ptfs_apply_all_loaded_ptf`  | bool          | Used by apply_ptf role. Used by apply_ptf role. Controls whether all loaded ptf will be applied. When the value is true, 'to_be_applied_list' will be ignored. The default value is True.    |

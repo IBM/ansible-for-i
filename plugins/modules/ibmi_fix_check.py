@@ -130,7 +130,7 @@ import time
 import re
 
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 PSP_URL = "https://www.ibm.com/support/pages/sites/default/files/inline-files/xmldoc.xml"
 ALL_GROUP_PAGE = "https://www.ibm.com/support/pages/ibm-i-group-ptfs-level"
@@ -182,7 +182,7 @@ def get_group_info_from_web(groups, certs, timeout):
 # url: https://www.ibm.com/support/pages/uid/nas4SF99738
 def get_ptf_list_from_web(url, certs, timeout):
     pattern_link = re.compile(
-        r'(?P<url>https://www.ibm.com/support/pages/ptf/\S+?)\".+?'
+        r'(?P<url>https://www\.ibm\.com/support/pages/ptf/\S+?)\".+?'
         r'(?P<ptf>[A-Z]{2}\d{5})<.+?'
         r'(?P<date>\d{2}\/\d{2}\/\d{2}).+?'
         r'(?P<apar>[A-Z]{2}\d{5}).+?'

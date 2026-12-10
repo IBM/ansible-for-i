@@ -1,0 +1,181 @@
+---
+# Role: fix_repo_extract_single_ptf_image_info
+#
+# Extracts individual PTF metadata from a cloud virtual image download
+# (delivery_format='*IMAGE', individual PTF) and writes a single_ptf_info
+# catalog record for every PTF present in the image — the primary ordered PTF
+# and any requisites that were included in the download.
+#
+# The downloaded directory contains:
+#   <NNNNN>.TXT     -- IBM Corrective Service Package readme
+#   <NNNNN>V01.BIN  -- virtual image volume (contains primary + requisites)
+#
+# The readme PTF table has one line per PTF in the image.  The "Reason PTF
+# Listed" column is ORDERED for the requested PTF and CO-REQ OF / PREREQ OF /
+# IF-REQ OF / PE-RES OF for requisites; the Status column is "<<< Shipped >>>"
+# for every PTF actually in the image, e.g.:
+#   SJ11231   ORDERED              <<< Shipped >>>   5770SS1    V7R6M0
+#   SJ11230   CO-REQ OF    SJ11231 <<< Shipped >>>   5770SS1    V7R6M0
+#   SJ07199   PREREQ OF    SJ11230 <<< Shipped >>>   5770SS1    V7R6M0
+# A requested or requisite PTF that was superseded shows "Sup'd by SJ#####"
+# instead of "<<< Shipped >>>"; it is not in the image and is skipped.
+#
+# Every "<<< Shipped >>>" line is parsed to produce a list of
+# {ptf_id, product, release} dicts.  All records share the same file_path (the
+# .BIN volume), which ibmi_fix_repo uses to compute the SHA1 checksum.
+#
+# NOTE: single_ptf_info row format.  If the record written here changes, make the
+# matching change in the other places that write single_ptf_info rows:
+#   - plugins/modules/ibmi_fix_repo.py  (single_ptf_dict, the canonical schema)
+#   - plugins/modules/ibmi_download_fix_from_cloud.py  (db_write_single_ptf_info();
+#     sync *SAVF and sync individual PTF *IMAGE; also the readme parsing in
+#     parse_individual_ptf_lines_from_txt(), which mirrors the parsing below)
+#   - plugins/modules/ibmi_download_fix_from_cloud_status.py  (write_single_ptf_info(),
+#     build_savf_ptf_info(); async *SAVF)
+#   - roles/fix_repo_check_download_individual_ptfs  (ibmi_download_fix / SNDPTFORD)
+#
+# Variables (set by the caller):
+#   fix_repo_extract_single_ptf_image_info_order_id  -- EFD transaction ID (required)
+#   fix_repo_extract_single_ptf_image_info_database  -- path to SQLite3 DB (defaults to cloud DB path)
+
+- name: Find the order information in download_status table
+  ibm.power_ibmi.ibmi_fix_repo:
+    type: "download_status"
+    action: "find"
+    checksum: false
+    database: "{{ fix_repo_extract_single_ptf_image_info_database }}"
+    parameters:
+      - "{{ {'order_id': fix_repo_extract_single_ptf_image_info_order_id} }}"
+  register: fix_repo_extract_single_ptf_image_info_find_result
+
+- name: Print order information
+  ansible.builtin.debug:
+    var: fix_repo_extract_single_ptf_image_info_find_result
+
+- name: Extract single PTF info from downloaded image
+  when: fix_repo_extract_single_ptf_image_info_find_result.success_list | default([]) | length > 0
+  block:
+    - name: Set download directory and PTF ID from DB record
+      ansible.builtin.set_fact:
+        fix_repo_extract_single_ptf_image_info_dir: >-
+          {{ fix_repo_extract_single_ptf_image_info_find_result.success_list[0].file_path }}
+        fix_repo_extract_single_ptf_image_info_ptf_id: >-
+          {{ fix_repo_extract_single_ptf_image_info_find_result.success_list[0].ptf_group_number }}
+
+    - name: Find TXT readme file in download directory
+      ansible.builtin.find:
+        paths: "{{ fix_repo_extract_single_ptf_image_info_dir }}"
+        patterns: "*.TXT"
+        file_type: file
+      register: fix_repo_extract_single_ptf_image_info_txt_find
+      delegate_to: localhost
+
+    - name: Find BIN image volume in download directory
+      ansible.builtin.find:
+        paths: "{{ fix_repo_extract_single_ptf_image_info_dir }}"
+        patterns: "*.BIN"
+        file_type: file
+      register: fix_repo_extract_single_ptf_image_info_bin_find
+      delegate_to: localhost
+
+    - name: Fail if TXT readme not found
+      ansible.builtin.fail:
+        msg: "No .TXT readme found in {{ fix_repo_extract_single_ptf_image_info_dir }} for order {{ fix_repo_extract_single_ptf_image_info_order_id }}"
+      when: fix_repo_extract_single_ptf_image_info_txt_find.files | length == 0
+
+    - name: Fail if BIN volume not found
+      ansible.builtin.fail:
+        msg: "No .BIN image volume found in {{ fix_repo_extract_single_ptf_image_info_dir }} for order {{ fix_repo_extract_single_ptf_image_info_order_id }}"
+      when: fix_repo_extract_single_ptf_image_info_bin_find.files | length == 0
+
+    - name: Read TXT readme content
+      # slurp returns the file base64 encoded; keep it out of the log (the
+      # parsed shipped lines are shown by the next task).
+      ansible.builtin.slurp:
+        src: "{{ fix_repo_extract_single_ptf_image_info_txt_find.files[0].path }}"
+      register: fix_repo_extract_single_ptf_image_info_txt_content
+      delegate_to: localhost
+      no_log: true
+
+    - name: Find all shipped PTF lines in the readme
+      # The ORDERED line is only the requested PTF; requisites are listed as
+      # CO-REQ OF / PREREQ OF / IF-REQ OF / PE-RES OF.  Every PTF in the image
+      # has "<<< Shipped >>>" in the Status column, so select on that
+      # (covers primary PTF and all requisites included in the image download).
+      ansible.builtin.set_fact:
+        fix_repo_extract_single_ptf_image_info_ordered_lines: >-
+          {{ (fix_repo_extract_single_ptf_image_info_txt_content.content | b64decode).splitlines()
+             | select('search', '<<<\s*Shipped\s*>>>')
+             | list }}
+
+    - name: Fail if no shipped PTF lines found in readme
+      ansible.builtin.fail:
+        msg: >-
+          No "<<< Shipped >>>" PTF lines found in readme
+          {{ fix_repo_extract_single_ptf_image_info_txt_find.files[0].path }}
+          for order {{ fix_repo_extract_single_ptf_image_info_order_id }}.
+      when: fix_repo_extract_single_ptf_image_info_ordered_lines | length == 0
+
+    - name: Parse each shipped line into a ptf_id / product / release dict
+      # Each line is of the form (space-padded, fixed-width columns):
+      #   SJ11230   CO-REQ OF    SJ11231 <<< Shipped >>>   5770SS1    V7R6M0
+      # regex_findall returns a list of (ptf_id, product, release) tuples.
+      # We pair each tuple with the shared BIN file_path to build the parameters
+      # list for ibmi_fix_repo.
+      ansible.builtin.set_fact:
+        fix_repo_extract_single_ptf_image_info_ptf_params: >-
+          {{ fix_repo_extract_single_ptf_image_info_ptf_params | default([]) +
+             [{'ptf_id':    item | regex_search('^\s*(\S+)', '\1') | first | default(''),
+               'product':   item | regex_search('\b(\d{4}[A-Z0-9]{3})\b', '\1') | first | default(''),
+               'release':   item | regex_search('(V\dR\d+M\d)', '\1') | first | default(''),
+               'file_path': fix_repo_extract_single_ptf_image_info_bin_find.files[0].path,
+               'order_id':  fix_repo_extract_single_ptf_image_info_order_id,
+               'source':    'cloud'}] }}
+      loop: "{{ fix_repo_extract_single_ptf_image_info_ordered_lines }}"
+
+    - name: Remove any entries where ptf_id or product could not be parsed
+      ansible.builtin.set_fact:
+        fix_repo_extract_single_ptf_image_info_ptf_params: >-
+          {{ fix_repo_extract_single_ptf_image_info_ptf_params
+             | selectattr('ptf_id', '!=', '')
+             | selectattr('product', '!=', '')
+             | list }}
+
+    - name: Fail if no parseable PTF entries remain after filtering
+      ansible.builtin.fail:
+        msg: >-
+          Could not parse any PTF entries from "<<< Shipped >>>" lines in readme
+          {{ fix_repo_extract_single_ptf_image_info_txt_find.files[0].path }}.
+          Shipped lines were: {{ fix_repo_extract_single_ptf_image_info_ordered_lines }}
+      when: fix_repo_extract_single_ptf_image_info_ptf_params | length == 0
+
+    - name: Print parsed PTF metadata
+      ansible.builtin.debug:
+        msg: >-
+          order={{ fix_repo_extract_single_ptf_image_info_order_id }}
+          ptf_count={{ fix_repo_extract_single_ptf_image_info_ptf_params | length }}
+          ptfs={{ fix_repo_extract_single_ptf_image_info_ptf_params
+                  | map(attribute='ptf_id') | list }}
+          bin={{ fix_repo_extract_single_ptf_image_info_bin_find.files[0].path }}
+
+    - name: Add single PTF records to catalog (one per PTF including requisites)
+      # action: add writes a new record for each entry; checksum: true causes
+      # ibmi_fix_repo to compute the SHA1 of each file_path (the .BIN volume).
+      # INSERT OR REPLACE semantics (unique key: ptf_id + product) mean that
+      # re-running this role for the same order is idempotent.
+      ibm.power_ibmi.ibmi_fix_repo:
+        type: "single_ptf"
+        action: "add"
+        checksum: true
+        database: "{{ fix_repo_extract_single_ptf_image_info_database }}"
+        parameters: "{{ fix_repo_extract_single_ptf_image_info_ptf_params }}"
+      register: fix_repo_extract_single_ptf_image_info_add_result
+
+    - name: Print single PTF catalog add result
+      ansible.builtin.debug:
+        var: fix_repo_extract_single_ptf_image_info_add_result
+
+- name: Log when no download_status record found
+  ansible.builtin.debug:
+    msg: "No download_status record found for order {{ fix_repo_extract_single_ptf_image_info_order_id }}"
+  when: fix_repo_extract_single_ptf_image_info_find_result.success_list | default([]) | length == 0

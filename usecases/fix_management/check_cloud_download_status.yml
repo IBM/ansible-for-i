@@ -1,0 +1,141 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# check_cloud_download_status.yml
+#
+# Description:
+#   Check and advance the status of asynchronous cloud downloads started by
+#   ibmi_download_fix_from_cloud with wait=false.  Handles both delivery formats:
+#
+#   delivery_format='*IMAGE' (default async):
+#     PREPARING  → polls EFD steps 4-6; if ISO ready, starts background
+#                  file-transfer and updates the DB to DOWNLOADING.
+#     DOWNLOADING → checks batch sentinel; if complete, verifies checksums
+#                   and updates the DB to DOWNLOADED.
+#     Post-download: invokes fix_repo_extract_ptf_group_info (group PTFs) or
+#                    fix_repo_extract_single_ptf_image_info (individual PTFs)
+#                    to populate the catalog tables.
+#
+#   delivery_format='*SAVF' (async):
+#     DOWNLOADING → checks batch sentinel; if complete, verifies SHA checksums,
+#                   creates Q*.FILE / Q*.MBR symlinks, and populates
+#                   single_ptf_info (one record per PTF including requisites).
+#     Post-download: catalog population is handled inside
+#                    ibmi_download_fix_from_cloud_status (no separate role needed).
+#
+#   The playbook terminates gracefully when there is nothing pending.
+#
+# Parameters:
+#   credentials   -- Machine credentials dict for EFD entitlement validation:
+#                    {
+#                      'machine_model': 'HEX',
+#                      'machine_type' : '9080',
+#                      'serial_number': '9999A99',
+#                      'country'      : 'US'
+#                    }
+#   database      -- Path to the SQLite3 repo database on the control node.
+#                    Default: '~/ibmi_ansible/fix_management/repo.sqlite3'
+#                    Must be writable by the Ansible control-node user.
+#   transaction_list -- Optional list of specific EFD transaction IDs to check.
+#                    When omitted all PREPARING / DOWNLOADING records with
+#                    source='cloud' are checked.
+#
+# Command examples:
+#   # Check all pending cloud downloads:
+#   ansible-playbook check_cloud_download_status.yml \
+#     -l laptop -i hosts.ini \
+#     -e "{'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'}}"
+#
+#   # Check a specific transaction:
+#   ansible-playbook check_cloud_download_status.yml \
+#     -l ans_server -i hosts.ini \
+#     -e "{'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'transaction_list': ['H55664587']}"
+
+---
+- name: Check and advance the status of asynchronous EFD cloud downloads
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Set default facts
+      ansible.builtin.set_fact:
+        downloaded_items: []
+        # Resolve the effective database path once.  ibmi_fix_repo does not
+        # expand ~ so we must pass a fully-expanded path.  The default matches
+        # ibmi_download_fix_from_cloud / ibmi_download_fix_from_cloud_status.
+        _effective_database: >-
+          {{ database | default(lookup('env', 'HOME') + '/ibmi_ansible/fix_management/repo.sqlite3') }}
+      delegate_to: localhost
+
+    - name: Check / advance all pending cloud download records
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        credentials: "{{ credentials }}"
+        database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+        transaction_list: "{{ transaction_list | default(omit) }}"
+      register: cloud_status_result
+      delegate_to: localhost
+
+    - name: Display status check result
+      ansible.builtin.debug:
+        msg: "{{ cloud_status_result }}"
+
+    - name: End play when no pending downloads were found
+      when: cloud_status_result.status_list | length == 0
+      block:
+        - name: Log no-pending message
+          ansible.builtin.debug:
+            msg: "No pending cloud downloads found; nothing to do."
+
+        - name: End play
+          ansible.builtin.meta: end_play
+
+    - name: Collect items that reached DOWNLOADED
+      ansible.builtin.set_fact:
+        downloaded_items: >-
+          {{ downloaded_items | default([]) + [item] }}
+      loop: "{{ cloud_status_result.status_list }}"
+      when: item.download_status == 'DOWNLOADED'
+
+    - name: End play when no downloads completed in this run
+      when: downloaded_items | length == 0
+      block:
+        - name: Log nothing-completed message
+          ansible.builtin.debug:
+            msg: "No downloads completed in this run. Re-run later to check again."
+
+        - name: End play
+          ansible.builtin.meta: end_play
+
+    - name: Extract PTF group info into catalog for each newly downloaded group PTF
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.fix_repo_extract_ptf_group_info
+      vars:
+        fix_repo_extract_ptf_group_info_database: "{{ _effective_database }}"
+        fix_repo_extract_ptf_group_info_order_id: "{{ _dl_item.efd_transaction_id }}"
+      loop: "{{ downloaded_items }}"
+      loop_control:
+        loop_var: _dl_item
+        label: "{{ _dl_item.efd_transaction_id }} ({{ _dl_item.ptf_id }})"
+      # PTF group IDs use the SF##### prefix (e.g. SF99960, SF99965).
+      # Individual PTFs (SJ, SI, MJ, MF, etc.) go to the single_ptf_info catalog instead.
+      when: _dl_item.ptf_id is match('^SF\\d{5}$')
+
+    - name: Extract single PTF info into catalog for each newly downloaded individual PTF image
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.fix_repo_extract_single_ptf_image_info
+      vars:
+        fix_repo_extract_single_ptf_image_info_database: "{{ _effective_database }}"
+        fix_repo_extract_single_ptf_image_info_order_id: "{{ _dl_item.efd_transaction_id }}"
+      loop: "{{ downloaded_items }}"
+      loop_control:
+        loop_var: _dl_item
+        label: "{{ _dl_item.efd_transaction_id }} ({{ _dl_item.ptf_id }})"
+      # Individual PTF *IMAGE downloads: non-SF-group prefix, delivery_format='*IMAGE'.
+      # *SAVF downloads handle single_ptf_info population internally in
+      # ibmi_download_fix_from_cloud_status (run_pass_b); no role needed here.
+      when: >-
+        not (_dl_item.ptf_id is match('^SF\\d{5}$'))
+        and (_dl_item.delivery_format | default('*IMAGE')) == '*IMAGE'

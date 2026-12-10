@@ -1,18 +1,23 @@
 ---
 # Negative test cases for role sync_apply_individual_ptfs_local
-# These tests verify proper error handling and validation
+# Copyright (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC IDs: NTC01–NTC02
+# TC selection is controlled by tc_execute / tc_skip variables (see main.yml header).
+#
+# Setup block (download PTF for NTC01) runs unconditionally when NTC01 will execute.
+# NTC02 needs no download — it passes empty lists directly to the role.
 
+# ─── Global setup ─────────────────────────────────────────────────────────────
 - name: Set test variables for negative tests
   ansible.builtin.set_fact:
     test_ptf_id_neg: "SJ08667"
     test_local_ptf_dir_neg: "/tmp/ansible_test_local_ptfs_neg_{{ ansible_date_time.epoch }}"
-    test_credentials:
-      machine_model: "HEX" # TODO: Replace with actual machine model
-      machine_type: "9080" # TODO: Replace with actual machine type
-      serial_number: "XXXXXXX" # TODO: Replace with actual serial number
-      country: "US" # TODO: Replace with actual country code
+  when: (tc_execute is not defined or 'NTC01' in tc_execute) and 'NTC01' not in (tc_skip | default([]))
 
 - name: Download PTF for negative testing
+  when: test_local_ptf_dir_neg is defined
   block:
     - name: Download PTF with ibmi_download_fix_from_cloud
       ibm.power_ibmi.ibmi_download_fix_from_cloud:
@@ -51,9 +56,11 @@
           - "File Name: {{ test_ptf_file_name_neg }}"
           - "File Path: {{ test_ptf_file_path_neg }}"
 
-- name: TC01 - Missing PTF files (file not found)
+# ─── NTC01 ────────────────────────────────────────────────────────────────────
+- name: NTC01 - Missing PTF files (file not found)
+  when: (tc_execute is not defined or 'NTC01' in tc_execute) and 'NTC01' not in (tc_skip | default([]))
   block:
-    - name: TC01 - Test role with non-existent PTF files
+    - name: NTC01 test role with non-existent PTF files
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
@@ -65,14 +72,14 @@
             release: "V7R6M0"
         sync_apply_individual_ptfs_local_already_loaded_list: []
         sync_apply_individual_ptfs_local_delete: true
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: true
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: true
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
       ignore_errors: true
       register: missing_file_result
 
-    - name: TC01 - Assert role return variables are defined even on failure
+    - name: NTC01 assert role return variables are defined even on failure
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_sync_success_list is defined
@@ -88,41 +95,43 @@
         fail_msg: "Role return variables not properly defined on failure"
         success_msg: "Role return variables defined correctly on failure"
 
-    - name: TC01 - Assert sync_fail_list has an entry from ibmi_copy failure with savf
+    - name: NTC01 assert sync_fail_list is non-empty (ibmi_copy failure expected)
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_sync_fail_list is defined
           - sync_apply_individual_ptfs_local_sync_fail_list | length > 0
-        fail_msg: "Role return variable for sync failure list should not be empty"
-        success_msg: "Role return variables for sync failure list is not empty as expected"
+        fail_msg: "sync_fail_list should be non-empty for missing PTF files"
+        success_msg: "sync_fail_list is non-empty as expected"
 
-    - name: TC01 - Display missing file results
+    - name: NTC01 display missing file results
       ansible.builtin.debug:
         msg:
           - "load_fail_list: {{ sync_apply_individual_ptfs_local_load_fail_list }}"
           - "load_fail_dict: {{ sync_apply_individual_ptfs_local_load_fail_dict }}"
 
-- name: TC02 - Empty not_loaded_list and already_loaded_list
+# ─── NTC02 ────────────────────────────────────────────────────────────────────
+- name: NTC02 - Empty not_loaded_list and already_loaded_list
+  when: (tc_execute is not defined or 'NTC02' in tc_execute) and 'NTC02' not in (tc_skip | default([]))
   block:
-    - name: TC02 - Test role with empty lists (and don't apply all loaded PTFs)
+    - name: NTC02 test role with empty lists and apply_all_loaded_ptfs=false
       ansible.builtin.include_role:
         name: sync_apply_individual_ptfs_local
       vars:
         sync_apply_individual_ptfs_local_not_loaded_list: []
         sync_apply_individual_ptfs_local_already_loaded_list: []
         sync_apply_individual_ptfs_local_delete: true
-        sync_apply_individual_ptfs_local_apply_all_loaded_ptfs: false
+        sync_apply_individual_ptfs_local_apply_all_loaded_ptf: false
         sync_apply_individual_ptfs_local_temp_or_perm: "*TEMP"
         sync_apply_individual_ptfs_local_delayed_option: "*IMMDLY"
         sync_apply_individual_ptfs_local_auto_ipl: false
       ignore_errors: true
       register: empty_list_result
 
-    - name: TC02 - Display empty list results
+    - name: NTC02 display empty list results
       ansible.builtin.debug:
         var: empty_list_result
 
-    - name: TC02 - Assert role handles empty lists gracefully
+    - name: NTC02 assert role handles empty lists gracefully
       ansible.builtin.assert:
         that:
           - sync_apply_individual_ptfs_local_load_success_list is defined
@@ -132,9 +141,11 @@
         fail_msg: "Role did not handle empty lists correctly"
         success_msg: "Role handled empty lists correctly"
 
-- name: Final cleanup - Remove downloaded PTF directory for negative tests
+# ─── Global negative-test cleanup ────────────────────────────────────────────
+- name: Remove downloaded PTF directory (negative test cleanup)
   ansible.builtin.file:
     path: "{{ test_local_ptf_dir_neg }}"
     state: absent
   delegate_to: localhost
   failed_when: false
+  when: test_local_ptf_dir_neg is defined

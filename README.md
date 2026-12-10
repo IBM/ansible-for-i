@@ -18,24 +18,25 @@ In order to use the Ansible collection for Power Systems on IBM i with the lates
 
     The unofficial Python version manager: [unofficial Python version manager](https://github.com/pyenv/pyenv)
 
-  * <b>Ansible core v2.16 to v2.19</b>
+  * <b>Ansible core v2.16 to v2.20</b>
     - Ansible core v2.16 requires Python 3.10+ on the Ansible control node.
     - Ansible core v2.17 requires Python 3.10+ on the Ansible control node.
     - Ansible core v2.18 requires Python 3.11+ on the Ansible control node.
     - Ansible core v2.19 requires Python 3.11+ on the Ansible control node.
+    - Ansible core v2.20 requires Python 3.12+ on the Ansible control node.
 
     Users of Ansible core 2.15 should remain at collection release 3.2.0 due to changes with the ibmi_reboot module that support the latest Ansible core versions.
 
     The full compatiblity or support matrix for Ansible core versions and Python levels for the control node and targets is provided [here](https://docs.ansible.com/ansible/latest/reference_appendices/release_and_maintenance.html).
 
-    Ansible can be installed from a variety of sources, including the package manager for your operating system (apt, yum, etc). You can also install it using pip, the package manager for Python: pip3 install ansible. Note that Redhat customers using the Ansible Automation platform with the certified collection image should use Execution Environments instead of pip install.
+    Ansible can be installed from a variety of sources, including the package manager for your operating system (apt, yum, etc). You can also install it using pip, the package manager for Python: pip3 install ansible. Note that Redhat customers using the Ansible Automation platform with the certified collection image should use Execution Environments instead of pip.
 
 - Dependencies on <b>IBM i Ansible server / control node</b>
   * <b>Python v3.13</b>
     - This level of python is provided through the IBM i Open Source Software packages.
 
-  * <b>Ansible core v2.18 to v2.19</b>
-    - Ansible core v2.18 and v2.19 require Python 3.13 on the Ansible control node.
+  * <b>Ansible core v2.18 to v2.20</b>
+    - Ansible core v2.18 to v2.20 are compatible with Python 3.13 on the Ansible control node.
 
     Users of Ansible core 2.15 should remain at collection release 3.2.0 due to changes in the ibmi_reboot module that support the latest Ansible core versions.
 
@@ -50,7 +51,7 @@ In order to use the Ansible collection for Power Systems on IBM i with the lates
   * python3-pyodbc (Python ODBC interface)
 
   To ensure a specific Python level, e.g., Python 3.9 or Python 3.13, that is compatible with the version of Ansible core on the control node,
-  the python package prefix should instead specify the full Python level, e.g., python39 or python3.13 instead of python3, for installation.
+  the python package prefix should instead specify the full Python level, e.g., python39 or python3.13 instead of python3, for installation (similarly use the python3.13 or python39 prefix for the itoolkit and pyodbc packages).
 
   The IBM i collection has migrated from using the ibm_db package to using pyodbc with the IBM i Access ODBC Driver. This change was necessary because the IBM i open source stack no longer supports the ibm_db package ([Github issue 229](https://github.com/IBM/ansible-for-i/issues/229)) with Python 3.13, so Python 3.9 was only available for managed nodes. By using ODBC, IBM i managed nodes may now use Python 3.13.
 
@@ -60,7 +61,9 @@ In order to use the Ansible collection for Power Systems on IBM i with the lates
 
 ## Known Issues
 
-- An IBM i managed or target node at release 7.6 uses a newer version of ssh (OpenSSH 9.6) that has RSA requirements that are incompatible with the default IBM i OSS paramiko level 2.7.2 that is currently provided for IBM i python 3.9. Users should manually update paramiko to 2.9.0 or 2.12.0 levels such as with the command "<b>pip3.9 install paramiko==2.9.0</b>" until the default OSS paramiko package is updated, otherwise an authenticaion error during connect will occur between the paramiko client and the remote ssh server at the 7.6 OS release level.
+- An IBM i managed or target node at release 7.6 uses a newer version of ssh (OpenSSH 9.6) that has RSA requirements that are incompatible with the default IBM i OSS paramiko level 2.7.2 that is currently provided for IBM i Python 3.9 (not an issue with IBM i Python 3.13). Users should manually update paramiko to 2.9.0 or 2.12.0 levels such as with the command
+"<b>pip3.9 install paramiko==2.9.0</b>" or "<b>python3.9 -m pip install paramiko==2.12.0</b>" until the default OSS paramiko package is updated, otherwise an authenticaion error during connect will occur between the paramiko client and the remote ssh server at the 7.6 OS release level. Paramiko is used by the copy / synchronize modules such as ibmi_synchronize_files on the source node, and common to sync and apply operations.
+- The IBM i Access ODBC driver package (ibm-iaccess) at level 1.1.0.29 now supports UID=*CURRENT (the default setting without credentials for *LOCAL) for QPWDLVL 4, but requires PTF SJ08666 on IBM i 7.5 or PTF SJ08667 on IBM i 7.6. Details are at the [IBM i access support site](https://www.ibm.com/support/pages/ibm-i-access-acs-updates-pase). Without the required PTF for QPWDLVL 4, an ODBC connection failure message will occur in Ansible such as the following: "Exception occurred: system_info query failed: No database connection available: ('HY506', '[HY506] [IBM][System i Access ODBC Driver]CWBNL0203 - cwbodmsg.dll(2147483644) (2147483644) (SQLDriverConnect)')".
 
 ## Limitations
 

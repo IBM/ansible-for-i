@@ -25,6 +25,7 @@
     action: "find"
     parameters: "{{ fix_repo_check_download_individual_ptfs_list }}"
     checksum: true
+    database: "{{ fix_repo_check_download_individual_ptfs_database | default(omit) }}"
   register: fix_repo_check_download_individual_ptfs_find_result
   delegate_to: "{{ fix_repo_check_download_individual_ptfs_repo_server }}"
 
@@ -62,15 +63,22 @@
         fix_repo_check_download_individual_ptfs_download_success_list: "{{ download_individual_ptfs_download_success_list }}"
         fix_repo_check_download_individual_ptfs_download_fail_list: "{{ download_individual_ptfs_download_fail_list }}"
 
+    # NOTE: single_ptf_info row format.  If the record written here changes, make the
+    # matching change in the other places that write single_ptf_info rows:
+    #   - plugins/modules/ibmi_fix_repo.py  (single_ptf_dict, the canonical schema)
+    #   - plugins/modules/ibmi_download_fix_from_cloud.py  (db_write_single_ptf_info())
+    #   - plugins/modules/ibmi_download_fix_from_cloud_status.py  (write_single_ptf_info())
+    #   - roles/fix_repo_extract_single_ptf_image_info  (async individual PTF *IMAGE)
     - name: Add PTF entries to catalog
       when: fix_repo_check_download_individual_ptfs_download_success_list != []
       block:
-        - name: Add individual PFF record into catalog
+        - name: Add individual PTF record into catalog
           ibm.power_ibmi.ibmi_fix_repo:
             type: "single_ptf"
             action: "add"
             checksum: true
             parameters: "{{ fix_repo_check_download_individual_ptfs_download_success_list }}"
+            database: "{{ fix_repo_check_download_individual_ptfs_database | default(omit) }}"
           register: fix_repo_check_download_individual_ptfs_add_result
           when: fix_repo_check_download_individual_ptfs_download_success_list != []
           delegate_to: "{{ fix_repo_check_download_individual_ptfs_repo_server }}"
@@ -83,11 +91,11 @@
         #   ansible.builtin.debug:
         #     var: fix_repo_check_download_individual_ptfs_record_not_found_list
 
-        - name: Print fail downloadded ptfs list
+        - name: Print failed downloaded ptfs list
           ansible.builtin.debug:
             var: fix_repo_check_download_individual_ptfs_download_fail_list
 
-        - name: Print successfully downloadded ptfs list
+        - name: Print successfully downloaded ptfs list
           ansible.builtin.debug:
             var: fix_repo_check_download_individual_ptfs_download_success_list
 
@@ -111,6 +119,7 @@
     action: "find"
     parameters: "{{ fix_repo_check_download_individual_ptfs_list }}"
     checksum: true
+    database: "{{ fix_repo_check_download_individual_ptfs_database | default(omit) }}"
   register: fix_repo_check_download_individual_ptfs_final_find_result
   delegate_to: "{{ fix_repo_check_download_individual_ptfs_repo_server }}"
 

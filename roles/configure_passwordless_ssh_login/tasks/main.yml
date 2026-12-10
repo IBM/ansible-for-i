@@ -1,12 +1,6 @@
 # Copyright (c) IBM Corporation 2019, 2020
 # Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
 # Tasks file for configure_passwordless_ssh_login
-- name: Install ssh key
-  ansible.posix.authorized_key:
-    user: '{{ configure_passwordless_ssh_login_target_user }}'
-    key: "{{  configure_passwordless_ssh_login_public_key }}"
-    state: present
-
 - name: Find the home directory
   ibm.power_ibmi.ibmi_user_and_group:
     operation: 'display'
@@ -30,6 +24,12 @@
     state: directory
     mode: '0700'
     owner: '{{ configure_passwordless_ssh_login_target_user }}'
+
+- name: Install ssh key
+  ansible.posix.authorized_key:
+    user: '{{ configure_passwordless_ssh_login_target_user }}'
+    key: "{{  configure_passwordless_ssh_login_public_key }}"
+    state: present
 
 - name: The authority of authorized_keys has to be 0600
   ansible.builtin.file:

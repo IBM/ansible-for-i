@@ -53,9 +53,20 @@ options:
       - The path can be absolute or relative.
     type: path
     default: '~/.ssh/id_rsa'
+  accept_hostkey:
+    description:
+      - If C(true), adds the remote host key to the current user's known_hosts file if it is not already present.
+      - If C(false) (default), the connection will be rejected if the remote host is not already in known_hosts.
+      - This is equivalent to the C(accept_hostkey) option in the M(ansible.posix.synchronize) module.
+      - Only takes effect on first connection to a host. Subsequent connections always validate against known_hosts.
+    type: bool
+    default: false
 
 notes:
-    - Need install paramiko package on target IBM i.
+    - Need to install paramiko package on IBM i node A (the host running this module).
+    - The paramiko package on IBM i node A must be version 2.9.0 or later to authenticate
+      with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1),
+      which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
     - Make sure ssh passwordless login works from IBM i node A to IBM i node B.
     - private_key must be a rsa key in the legacy PEM private key format.
     - Doesn't support IASP by now.
@@ -111,7 +122,7 @@ import datetime
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils._text import to_bytes, to_text
 from ansible_collections.ibm.power_ibmi.plugins.module_utils.ibmi import ibmi_util
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 HAS_PARAMIKO = True
 
 try:
@@ -135,7 +146,8 @@ def main():
             dest=dict(type='str', default=''),
             remote_user=dict(type='str', required=True),
             remote_host=dict(type='str', required=True),
-            private_key=dict(type='path', default='~/.ssh/id_rsa')
+            private_key=dict(type='path', default='~/.ssh/id_rsa'),
+            accept_hostkey=dict(type='bool', default=False)
         ),
         supports_check_mode=True,
     )
@@ -156,6 +168,7 @@ def main():
         remote_user = module.params['remote_user']
         remote_host = module.params['remote_host']
         private_key = module.params['private_key']
+        accept_hostkey = module.params['accept_hostkey']
 
         startd = datetime.datetime.now()
         if os.path.splitext(os.path.basename(src))[-1].upper() != '.FILE':
@@ -183,7 +196,11 @@ def main():
                 private_key = to_bytes(private_key, errors='surrogate_or_strict')
                 p_key = paramiko.RSAKey.from_private_key_file(private_key)
                 ssh = paramiko.SSHClient()
-                ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                ssh.load_system_host_keys()
+                if accept_hostkey:
+                    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                else:
+                    ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
                 ssh.connect(hostname=remote_host, port=22, username=remote_user, pkey=p_key)
 
                 transport = paramiko.Transport((remote_host, 22))

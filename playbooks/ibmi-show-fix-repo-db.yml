@@ -1,0 +1,129 @@
+---
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# ibmi-show-fix-repo-db.yml
+#
+# Description:
+#   View the contents of the fix repository database on a repository server
+#   by printing every row from all three ibmi_fix_repo SQLite tables.
+#
+#   NOTE: ibmi_fix_repo's find action iterates over the parameters list and runs
+#   one SELECT per entry.  Passing parameters=[{}] (a list with one empty dict)
+#   generates SELECT * FROM table with no WHERE clause — returning all rows.
+#
+#   Tables queried:
+#     download_status      -- in-flight and completed download records
+#     ptf_group_image_info -- catalog of downloaded PTF group / cumulative images
+#     single_ptf_info      -- catalog of downloaded individual PTFs
+#
+# Parameters:
+#   database  -- Path to the SQLite3 repo database on the target / managed node.
+#                Default: expands to <home>/ibmi_ansible/fix_management/repo.sqlite3
+#                (the default used by ibmi_download_fix_from_cloud and
+#                ibmi_download_fix_from_cloud_status), where <home> is the home
+#                directory of the connecting user on the target node.
+#                Use /etc/ibmi_ansible/fix_management/repo.sqlite3 for a
+#                standard IBM i level 2 repository server that uses SNDPTFORD
+#                for downloading fixes.
+#
+#   NOTE: ibmi_fix_repo does NOT expand '~' in the database path itself.
+#   When database is not supplied, this playbook reads $HOME on the target node
+#   so that the correct expanded path is always passed to the module.
+#
+# Command examples:
+#   # Default managed node in home directory path (e.g., Linux server):
+#   ansible-playbook ibmi-show-fix-repo-db.yml -l laptop -i hosts_ibmi.ini
+#
+#   # IBM i managed node database in /etc path with explicit database extra argument:
+#   ansible-playbook ibmi-show-fix-repo-db.yml -l ibmi -i hosts_ibmi.ini \
+#     -e "database=/etc/ibmi_ansible/fix_management/repo.sqlite3"
+
+- name: Show ibmi_fix_repo database contents
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Get home directory on target node (ibmi_fix_repo does not expand ~)
+      ansible.builtin.shell: printf '%s' "$HOME"
+      register: _target_home
+      changed_when: false
+      when: database is not defined
+
+    - name: Resolve effective database path
+      ansible.builtin.set_fact:
+        _db_path: >-
+          {{ database | default((_target_home.stdout | default('~')) + '/ibmi_ansible/fix_management/repo.sqlite3') }}
+
+    - name: Show database path being queried
+      ansible.builtin.debug:
+        msg: "Database: {{ _db_path }}"
+
+    - name: Query download_status table
+      ibm.power_ibmi.ibmi_fix_repo:
+        type: "download_status"
+        action: "find"
+        checksum: false
+        database: "{{ _db_path }}"
+        parameters:
+          - {}
+      register: result_download_status
+      failed_when: false
+
+    - name: Query ptf_group_image_info table
+      ibm.power_ibmi.ibmi_fix_repo:
+        type: "ptf_group"
+        action: "find"
+        checksum: false
+        database: "{{ _db_path }}"
+        parameters:
+          - {}
+      register: result_ptf_group
+      failed_when: false
+
+    - name: Query single_ptf_info table
+      ibm.power_ibmi.ibmi_fix_repo:
+        type: "single_ptf"
+        action: "find"
+        checksum: false
+        database: "{{ _db_path }}"
+        parameters:
+          - {}
+      register: result_single_ptf
+      failed_when: false
+
+    - name: "Show download_status table, row count {{ result_download_status.success_list | default([]) | length }}"
+      ansible.builtin.debug:
+        msg: "{{ result_download_status.success_list | default([]) }}"
+
+    - name: "Show ptf_group_image_info table, row count {{ result_ptf_group.success_list | default([]) | length }}"
+      ansible.builtin.debug:
+        msg: "{{ result_ptf_group.success_list | default([]) }}"
+
+    - name: "Show single_ptf_info table, row count {{ result_single_ptf.success_list | default([]) | length }}"
+      ansible.builtin.debug:
+        msg: "{{ result_single_ptf.success_list | default([]) }}"
+
+    # ibmi_fix_repo puts {db_record: RECORD_NOT_FOUND} in fail_list when a table
+    # is empty (the [{}] query matched nothing).  Filter those out — they are not
+    # real errors, just empty tables.  Only surface genuine failures that have
+    # fields beyond db_record.
+    - name: Show any real query errors
+      ansible.builtin.debug:
+        msg:
+          download_status_errors: >-
+            {{ result_download_status.fail_list | default([])
+               | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list }}
+          ptf_group_errors: >-
+            {{ result_ptf_group.fail_list | default([])
+               | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list }}
+          single_ptf_errors: >-
+            {{ result_single_ptf.fail_list | default([])
+               | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list }}
+      when: >-
+        (result_download_status.fail_list | default([])
+          | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list | length > 0) or
+        (result_ptf_group.fail_list | default([])
+          | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list | length > 0) or
+        (result_single_ptf.fail_list | default([])
+          | rejectattr('db_record', 'equalto', 'RECORD_NOT_FOUND') | list | length > 0)

@@ -7,11 +7,12 @@ ptfs and write the information into catalog.
 Role Variables
 --------------
 
-| Variable                                                  | Type          | Description                                                            |
-|-----------------------------------------------------------|---------------|------------------------------------------------------------------------|
-| `fix_repo_check_download_individual_ptfs_ptfs_list_parm`| list          | The list of ptfs that need to be checked and downloaded.     |
-| `fix_repo_check_download_individual_ptfs_order`| str          | Specifies if requisite PTFs should be included with the ordered PTFs. The default value is '*PTFID'.     |
-| `fix_repo_check_download_individual_ptfs_repo_server`| str          | Specifies the SNDPTFORD server used to download ptfs.     |
+| Variable                                                          | Type          | Description                                                                                                                                                                   |
+|-------------------------------------------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `fix_repo_check_download_individual_ptfs_ptfs_list_parm`         | list          | The list of ptfs that need to be checked and downloaded.                                                                                                                      |
+| `fix_repo_check_download_individual_ptfs_order`                  | str           | Specifies if requisite PTFs should be included with the ordered PTFs. The default value is `*PTFID`.                                                                          |
+| `fix_repo_check_download_individual_ptfs_repo_server`            | str           | Specifies the SNDPTFORD server used to download PTFs.                                                                                                                         |
+| `fix_repo_check_download_individual_ptfs_database`               | path          | Path to the SQLite3 repository database file on the IBM i repo server. Optional. When omitted, `ibmi_fix_repo` uses its own default (`/etc/ibmi_ansible/fix_management/repo.sqlite3`). Set this to use a non-default database path on the repo server. Must match the path used when the download was recorded. |
 
 Return Variables
 --------------
@@ -135,7 +136,6 @@ Example Returned Variables
         "row_changed": -1,
         "sql": "SELECT * FROM single_ptf_info WHERE ptf_id=:ptf_id ",
         "sqlite3Runtime": "3.32.3",
-        "sqlite3Version": "2.6.0",
         "start": "2020-12-02 23:56:22.558088",
         "success_list": [
             {

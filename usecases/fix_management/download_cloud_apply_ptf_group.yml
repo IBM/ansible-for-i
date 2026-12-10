@@ -1,0 +1,122 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# download_cloud_apply_ptf_group.yml
+#
+# Description:
+#   Download a PTF group, cumulative package, TR, or individual PTF with requisites
+#   from the EFD cloud as virtual image (.BIN) volumes, transfer the volumes to the
+#   target IBM i IFS, and apply via an image catalog.
+#
+#   Uses delivery_format='*IMAGE' with wait=true (synchronous download).  The module
+#   blocks until all image volumes are fully downloaded before returning download_list.
+#   The PTF group image size may be quite large, so synchronous download may not be
+#   ideal for that situation and this is for example purposes.
+#   For the asynchronous path (where EFD builds the ISO in the background before
+#   downloading), use download_cloud_ptf_group_with_status.yml (or
+#   check_cloud_download_status.yml to track a download separately) and then
+#   use sync_apply_ptf_group.yml.
+#
+#   The latest level of a PTF group is always fetched; the cloud API does not
+#   appear to support requesting a specific level.
+#
+#   Steps:
+#     1. Download all .BIN volumes synchronously to repo_server (default: control node)
+#        via ibmi_download_fix_from_cloud (wait=true).
+#     2. Transfer and apply via sync_apply_ptf_group role, using the download directory
+#        as the PTF group file_path.
+#     3. Display final results.
+#
+# Parameters:
+#   ptf_id          -- PTF group ID (e.g. 'SF99965') or individual PTF ID with
+#                      requisites.  SF-prefixed IDs are treated as groups.
+#   credentials     -- Credentials dict to validate PTF entitlement for the target:
+#                      {
+#                        'machine_model': 'HEX',
+#                        'machine_type' : '9080',
+#                        'serial_number': '9999A99',
+#                        'country'      : 'US'
+#                      }
+#   directory       -- Directory on repo_server to download the image volumes to
+#   target_system   -- Target IBM i host (from Ansible inventory)
+#   repo_server     -- Host that downloads and stores the .BIN volumes, and from which
+#                      they are transferred to the target IBM i IFS. Default is the
+#                      control node: 'localhost'. Otherwise use the hostname for a
+#                      specific repository server.
+#   dest            -- IFS staging directory base on target IBM i.
+#                      Default: '~/PTF/ptfgroup'
+#   delete          -- Delete IFS staging directory after apply. Default: true.
+#   apply_type      -- Passed to ibmi_fix_imgclg. Default: '*DLYALL'
+#   ptf_omit_list   -- List of PTFs to omit from apply (see sync_apply_ptf_group). Default: []
+#
+# Command examples:
+#   # Control node is repository server (default):
+#   ansible-playbook ./download_cloud_apply_ptf_group.yml \
+#     -e "{'ptf_id': 'SF99965',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo/SF99965',
+#          'target_system': 'systemA'}"
+#
+#   # Non-local repository server:
+#   ansible-playbook ./download_cloud_apply_ptf_group.yml \
+#     -e "{'ptf_id': 'SF99965',
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo/SF99965',
+#          'target_system': 'systemA',
+#          'repo_server': 'reposerver'}"
+
+---
+- name: Download PTF group from cloud and apply to target IBM i via image catalog
+  hosts: '{{ target_system | default([]) }}'
+  gather_facts: false
+
+  tasks:
+    - name: Download PTF group virtual image volumes from EFD cloud to repo_server (synchronous)
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ ptf_id }}"
+        credentials: "{{ credentials }}"
+        directory: "{{ directory }}"
+        delivery_format: '*IMAGE'
+        wait: true
+      register: download_fix_result
+      delegate_to: "{{ repo_server | default('localhost') }}"
+
+    - name: Display download result
+      ansible.builtin.debug:
+        msg: "{{ download_fix_result }}"
+
+    - name: Set PTF download list from download result
+      ansible.builtin.set_fact:
+        ptf_download_list: "{{ download_fix_result['download_list'] }}"
+
+    - name: Handle case where no image volumes were returned
+      when: ptf_download_list == []
+      block:
+        - name: Log empty download list
+          ansible.builtin.debug:
+            msg: "No image volumes in download_list. Exiting."
+
+        - name: End host
+          ansible.builtin.meta: end_host
+
+    # All download_list entries share the same file_path (the download directory).
+    - name: Transfer image volumes to target IBM i and apply via image catalog
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.sync_apply_ptf_group
+      vars:
+        # sync_apply_ptf_group_ptf_group_info: "{{ {'file_path': ptf_download_list[0].file_path} }}"
+        sync_apply_ptf_group_ptf_group_info: "{{ {'file_path': directory} }}"
+        sync_apply_ptf_group_src_host: "{{ repo_server | default('localhost') }}"
+        sync_apply_ptf_group_dest: "{{ dest | default('~/PTF/ptfgroup') }}"
+        sync_apply_ptf_group_delete: "{{ delete | default(true) }}"
+        sync_apply_ptf_group_apply_type: "{{ apply_type | default('*DLYALL') }}"
+        sync_apply_ptf_group_ptf_omit_list: "{{ ptf_omit_list | default([]) }}"
+
+    - name: Display final apply results
+      ansible.builtin.debug:
+        msg:
+          "sync_apply_ptf_group_sync_result": "{{ sync_apply_ptf_group_sync_result }}"
+          "sync_apply_ptf_group_sync_apply_fail": "{{ sync_apply_ptf_group_sync_apply_fail }}"
+          "sync_apply_ptf_group_apply_result": "{{ sync_apply_ptf_group_apply_result }}"
