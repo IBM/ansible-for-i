@@ -233,6 +233,7 @@
 </div>
 </dd>
 <dt>msg</dt><dd><p>Message to display to users before reboot.</p>
+<p>Only used when send_msg is true.</p>
 <div class="line-block">
 <div class="line"><strong>required</strong>: false</div>
 <div class="line"><strong>type</strong>: str</div>
@@ -277,6 +278,14 @@
 <div class="line"><strong>type</strong>: str</div>
 <div class="line"><strong>default</strong>: *IPLA</div>
 <div class="line"><strong>choices</strong>: *IPLA, *SYS, *FULL</div>
+</div>
+</dd>
+<dt>send_msg</dt><dd><p>Whether to send a break message via SNDBRKMSG command to all workstation users before the reboot.</p>
+<p>When false, no SNDBRKMSG command is issued prior to the IPL and the msg parameter is ignored.</p>
+<div class="line-block">
+<div class="line"><strong>required</strong>: false</div>
+<div class="line"><strong>type</strong>: bool</div>
+<div class="line"><strong>default</strong>: True</div>
 </div>
 </dd>
 <dt>test_command</dt><dd><p>Command to run on the rebooted host and expect success from to determine the machine is ready for further tasks.</p>
