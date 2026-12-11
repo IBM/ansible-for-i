@@ -21,10 +21,10 @@ https://ibm.github.io/cloud-i-blog/archivers/2020_0602_automate_your_ibm_i_tasks
 :Dependencies on IBM i node:
  - 5733SC1 Base and Option 1
  - 5770DG1
- - python3
- - python3-itoolkit
+ - python3 (python39 or python3.13)
+ - python3-itoolkit (python39-itoolkit or python3.13-itoolkit)
  - ibm-iaccess (IBM i Access ODBC Driver)
- - python3-pyodbc
+ - python3-pyodbc (python39-pyodbc or python3.13-pyodbc)
 
 
 Features

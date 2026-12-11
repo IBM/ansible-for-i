@@ -49,9 +49,16 @@ options:
       - Command to run on the rebooted host and expect success from to determine the machine is ready for further tasks.
     type: str
     default: 'uname'
+  send_msg:
+    description:
+      - Whether to send a break message via SNDBRKMSG command to all workstation users before the reboot.
+      - When false, no SNDBRKMSG command is issued prior to the IPL and the msg parameter is ignored.
+    type: bool
+    default: true
   msg:
     description:
       - Message to display to users before reboot.
+      - Only used when send_msg is true.
     type: str
     default: 'Reboot initiated by Ansible'
   how_to_end:

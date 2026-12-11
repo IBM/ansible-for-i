@@ -2,6 +2,13 @@
 # Role for fix_repo_download_add_ptf_group
 # Call ibm.power_ibmi.ibmi_download_fix module to download ptf group,
 # then call ibm.power_ibmi.ibmi_fix_repo module to add information into download_status table in catalog.
+#
+# NOTE: ptf_group_image_info row format.  If the record written here changes, make the
+# matching change in the other places that write ptf_group_image_info rows:
+#   - plugins/modules/ibmi_fix_repo.py  (ptf_group_image_dict, the canonical schema)
+#   - roles/fix_repo_extract_ptf_group_info  (completes the row after the download)
+#   - plugins/modules/ibmi_download_fix_from_cloud.py  (db_write_ptf_group_info();
+#     sync PTF group *IMAGE download, with its own copy of the schema)
 - name: Download PTF group
   ibm.power_ibmi.ibmi_download_fix:
     ptf_id: "{{ fix_repo_download_add_ptf_group_ptf_group_info.ptf_group_number }}"

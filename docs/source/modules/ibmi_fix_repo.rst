@@ -54,7 +54,7 @@ database
 
 
   | **required**: false
-  | **type**: str
+  | **type**: path
   | **default**: /etc/ibmi_ansible/fix_management/repo.sqlite3
 
 

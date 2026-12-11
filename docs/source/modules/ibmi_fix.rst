@@ -97,13 +97,13 @@ operation
 
   load\_and\_apply will load the PTF and apply the PTF
 
-  apply\_only will only apply the PTF
+  apply\_only will only apply the already-loaded PTF via APYPTF. Does not populate \ :literal:`ptf\_list`\  or \ :literal:`ptf\_not\_on\_system\_list`\  in the result. The post-apply query is skipped entirely because with the default \ :literal:`product\_id=\*ALL`\  and \ :literal:`fix\_list=[\*ALL]`\  it would return every PTF on the system, producing a JSON response possibly too large for the SSH transport channel. If you need PTF status after applying, use a separate \ :literal:`query`\  operation.
 
   load\_only will only load the PTF by LODPTF
 
   remove will remove the PTF
 
-  query will return the specific PTF status
+  query will return the specific PTF status. When neither \ :literal:`product\_id`\  nor \ :literal:`fix\_list`\  narrows the query (both are \ :literal:`\*ALL`\  or omitted), the query reads every row in \ :literal:`QSYS2.PTF\_INFO`\  and may produce a response too large for the SSH transport channel on systems with many PTFs. Supplying explicit PTF identifiers in \ :literal:`fix\_list`\  when using \ :literal:`query`\  will avoid this issue.
 
 
   | **required**: false
@@ -196,6 +196,10 @@ Notes
 
 .. note::
    Ansible hosts file need to specify ansible\_python\_interpreter=/QOpenSys/pkgs/bin/python3(or python2)
+
+   For \ :literal:`apply\_only`\ , \ :literal:`ptf\_list`\  and \ :literal:`ptf\_not\_on\_system\_list`\  are always returned as empty lists. The post-apply \ :literal:`QSYS2.PTF\_INFO`\  query is unconditionally skipped to prevent a possible SSH channel buffer overflow when \ :literal:`product\_id`\  and \ :literal:`fix\_list`\  are both \ :literal:`\*ALL`\  (the defaults for that operation). Use a subsequent \ :literal:`query`\  call if post-apply PTF status is required.
+
+   For \ :literal:`query`\  with \ :literal:`fix\_list=['\*ALL']`\  and no \ :literal:`product\_id`\  (or \ :literal:`product\_id='\*ALL'`\ ), the module queries all rows in \ :literal:`QSYS2.PTF\_INFO`\  with no filter. On systems with many PTFs this can exceed the SSH channel buffer and cause a deserialization failure. Providing explicit PTF identifiers in \ :literal:`fix\_list`\  when using \ :literal:`query`\  will avoid the issue.
 
 
 
@@ -324,9 +328,9 @@ Return Values
       
                               
        ptf_not_on_system_list
-        | The PTF list contains the ones that are not on the system.
+        | The PTF identifiers requested but not found on the system. Always an empty list for apply\_only (post-apply query is skipped).
       
-        | **returned**: When use option query.
+        | **returned**: When rc is zero. Always empty for apply_only.
         | **type**: list      
         | **sample**:
 
@@ -338,9 +342,10 @@ Return Values
       
                               
        ptf_list
-        | The PTF list returned by the query option.
+        | The PTF detail records returned by the post-operation QSYS2.PTF\_INFO query. Populated for query, load\_and\_apply, load\_only, and remove. Always an empty list for apply\_only: the post-apply query is unconditionally skipped to prevent an SSH channel buffer overflow that may occur when product\_id and fix\_list are both \*ALL (their defaults for that operation). Use a separate query operation if post-apply PTF status is needed.
+
       
-        | **returned**: When use option query.
+        | **returned**: When rc is zero. Always empty for apply_only.
         | **type**: list      
         | **sample**:
 
@@ -352,7 +357,7 @@ Return Values
       
                               
        requisite_ptf_list
-        | The PTF list contains the requiste PTF of the PTF being applied.
+        | The PTF list contains the requisite PTFs of the PTF being applied.
       
         | **returned**: When use option apply_only.
         | **type**: list      
@@ -366,9 +371,9 @@ Return Values
       
                               
        load_fail_dict
-        | The PTF list contains the PTFs which failed to be loaded and the reason. When PTF list which should be loaded is \*ALL, the result is empty.
+        | The PTF list contains the PTFs which failed to be loaded and the reason. When the PTF list to be loaded is \*ALL, the result is empty.
       
-        | **returned**: When use option apply_only or load_and_apply.
+        | **returned**: When use option load_and_apply or load_only.
         | **type**: list      
         | **sample**:
 

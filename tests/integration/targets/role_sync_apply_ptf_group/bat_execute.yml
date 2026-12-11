@@ -1,0 +1,13 @@
+# BAT (Build Acceptance Test) execute list for role_sync_apply_ptf_group
+#
+# Only the negative TCs are included in BAT. They need no cloud download and no EFD
+# entitlement, and they apply nothing on the IBM i, making them fast and safe for every build:
+#   NTC01  file_path does not exist on the repo server
+#   NTC02  file_path with a trailing slash and no image files
+#
+# PTC01 downloads a PTF group image from the cloud (long running) and applies it to the IBM i,
+# so it is excluded from BAT. Run it manually or in overnight CI.
+
+tc_execute:
+  - NTC01
+  - NTC02

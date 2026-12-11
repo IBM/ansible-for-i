@@ -10,13 +10,12 @@ import datetime
 from ansible.errors import AnsibleError
 from ansible.module_utils._text import to_text
 from ansible.module_utils._text import to_bytes
-from ansible.module_utils.six import string_types
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
 from ansible.utils.hashing import checksum, checksum_s, md5, secure_hash
 from ansible.utils.path import makedirs_safe
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 ifs_dir = '/tmp/.ansible'
 display = Display()
@@ -145,7 +144,7 @@ class ActionModule(ActionBase):
             validate_checksum = boolean(self._task.args.get('validate_checksum', True), strict=True)
 
             # validate dest are strings FIXME: use basic.py and module specs
-            if not isinstance(dest, string_types):
+            if not isinstance(dest, str):
                 result['msg'] = "Invalid type supplied for dest option, it must be a string. "
 
             if lib_name is None or dest is None:
@@ -258,7 +257,7 @@ class ActionModule(ActionBase):
             ifs_created = True
 
             source = f'{ifs_dir}/{os.path.basename(savf_path)}'
-            if not isinstance(source, string_types):
+            if not isinstance(source, str):
                 result['msg'] = "Invalid type supplied for source option, it must be a string"
                 result['failed'] = True
                 return result

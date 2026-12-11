@@ -25,11 +25,7 @@
   ansible.builtin.set_fact:
     test_ptf_id: "SJ08667" # Valid PTF ID for tests that need it
     test_download_dir_neg: "/tmp/ansible_test_ptf_download_neg_{{ ansible_date_time.epoch }}"
-    test_credentials:
-      machine_model: "HEX"
-      machine_type: "9080"
-      serial_number: "XXXXXXX"   # TODO: Replace variable needs to pass through Jenkins 
-      country: "US"
+    # test_credentials is derived from ibmi_facts in main.yml
     test_invalid_credentials:
       machine_model: "INVALID"
       machine_type: "0000"
@@ -348,6 +344,89 @@
     - name: NTC09 clean up
       ansible.builtin.file:
         path: "{{ test_download_dir_neg }}_invalid_bool"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── NTC10 ────────────────────────────────────────────────────────────────────
+- name: NTC10 - wait=false with use_repo_db=false rejected
+  when: (tc_execute is not defined or 'NTC10' in tc_execute) and 'NTC10' not in (tc_skip | default([]))
+  block:
+    - name: NTC10 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ntc10: "{{ test_download_dir_neg }}_ntc10"
+
+    - name: NTC10 attempt async *SAVF download with use_repo_db=false
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "download"
+        directory: "{{ test_download_dir_ntc10 }}"
+        delivery_format: "*SAVF"
+        wait: false
+        use_repo_db: false
+      register: async_no_db_result
+      delegate_to: localhost
+      failed_when: false
+
+    - name: NTC10 assert module rejected the combination
+      ansible.builtin.assert:
+        that:
+          - async_no_db_result is defined
+          - async_no_db_result.msg is defined
+          - "'use_repo_db' in async_no_db_result.msg"
+          - "'wait=false' in async_no_db_result.msg or 'async' in async_no_db_result.msg"
+        fail_msg: "wait=false with use_repo_db=false should have been rejected"
+        success_msg: "wait=false with use_repo_db=false correctly rejected"
+
+    - name: NTC10 display rejection error
+      ansible.builtin.debug:
+        var: async_no_db_result
+
+  always:
+    - name: NTC10 clean up
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ntc10 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── NTC11 ────────────────────────────────────────────────────────────────────
+- name: NTC11 - delivery_format=*IMAGE with operation=preview rejected
+  when: (tc_execute is not defined or 'NTC11' in tc_execute) and 'NTC11' not in (tc_skip | default([]))
+  block:
+    - name: NTC11 set download directory
+      ansible.builtin.set_fact:
+        test_download_dir_ntc11: "{{ test_download_dir_neg }}_ntc11"
+
+    - name: NTC11 attempt *IMAGE preview operation
+      ibm.power_ibmi.ibmi_download_fix_from_cloud:
+        ptf_id: "{{ test_ptf_id }}"
+        credentials: "{{ test_credentials }}"
+        operation: "preview"
+        directory: "{{ test_download_dir_ntc11 }}"
+        delivery_format: "*IMAGE"
+      register: image_preview_result
+      delegate_to: localhost
+      failed_when: false
+
+    - name: NTC11 assert module rejected IMAGE + preview
+      ansible.builtin.assert:
+        that:
+          - image_preview_result is defined
+          - image_preview_result.msg is defined
+          - "'preview' in image_preview_result.msg or '*IMAGE' in image_preview_result.msg"
+        fail_msg: "delivery_format=*IMAGE with operation=preview should have been rejected"
+        success_msg: "delivery_format=*IMAGE with operation=preview correctly rejected"
+
+    - name: NTC11 display rejection error
+      ansible.builtin.debug:
+        var: image_preview_result
+
+  always:
+    - name: NTC11 clean up
+      ansible.builtin.file:
+        path: "{{ test_download_dir_ntc11 }}"
         state: absent
       delegate_to: localhost
       failed_when: false

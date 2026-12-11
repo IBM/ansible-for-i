@@ -3,11 +3,11 @@
 
 # Description:
   # This playbook will get the individual ptfs' information in catalog. Then call check_ptf role to check which ptfs are not already
-  # applied or loaded on the target syste. Then call sync_apply_individual_ptfs role to transfer the unloaded or unapplied ptfs to
+  # applied or loaded on the target system. Then call sync_apply_individual_ptfs role to transfer the unloaded or unapplied ptfs to
   # the target system. Then load and apply.
 
 # Parameters:
-  # repo_server   -- The IBM i server which can use SNDPTFORD to download and store PTF and PTF group install files.
+  # repo_server   -- The fix repository server that downloaded and stored the PTF and PTF group install files.
   # target_system -- The target IBM i server that receives and applies the PTFs.
   # ptfs_list     -- The list of PTFs to be processed.
   # delete        -- Specifies whether or not to delete the file install dir on target server after apply. The default value is true.
@@ -18,11 +18,20 @@
   # delayed_option -- Controls whether the PTF is delayed apply or not. Value can be '*YES', '*NO' or '*IMMDLY'. Default value is '*IMMDLY'.
   # auto_ipl       -- Controls whether an immediate reboot will be launched automatically if at least one ptf requests an IPL for permanent applied
   #                   or temporary applied. The default value is false.
+  # database       -- Path to the SQLite3 repository database. Optional.
+  #                   Default (omitted): ibmi_fix_repo uses /etc/ibmi_ansible/fix_management/repo.sqlite3 (IBM i repo server).
+  #                   For cloud downloads on the control node: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+  #                   Must match the path used when the download was recorded.
 
 # Command example:
   # ansible-playbook ./sync_apply_individual_ptfs.yml -e "{'target_system': 'systemA', 'repo_server': 'systemB',
   #     'ptfs_list': ['SI67856', 'SI69375', 'SI73751'], 'apply_all_loaded_ptfs': false, 'temp_or_perm': '*TEMP',
   #     'delayed_option': '*IMMDLY', 'auto_ipl': false, 'delete': true}"
+  #
+  # Cloud download variant (repo_server is the control node / localhost, but could be another system):
+  # ansible-playbook ./sync_apply_individual_ptfs.yml -e "{'target_system': 'systemA', 'repo_server': 'localhost',
+  #     'ptfs_list': ['SI67856', 'SI69375'], 'delete': true,
+  #     'database': '~/ibmi_ansible/fix_management/repo.sqlite3'}"
 ---
 - name: Sync and apply a list of individual ptfs
   hosts: '{{ target_system | default([]) }}'
@@ -43,6 +52,7 @@
         type: "single_ptf"
         checksum: true
         action: "find"
+        database: "{{ database | default(omit) }}"
         parameters: "{{ list }}"
       delegate_to: "{{ repo_server }}"
       register: fix_repo_find_result
@@ -85,11 +95,11 @@
         sync_apply_individual_ptfs_not_loaded_list: "{{ check_ptf_not_loaded_ptfs_list }}"
         sync_apply_individual_ptfs_src_host: "{{ repo_server }}"
         sync_apply_individual_ptfs_already_loaded_list: "{{ check_ptf_loaded_ptfs_list }}"
-        sync_apply_individual_ptfs_delete: "{{ delete }}"
-        sync_apply_individual_ptfs_apply_all_loaded_ptf: "{{ apply_all_loaded_ptfs }}"
-        sync_apply_individual_ptfs_temp_or_perm: "{{ temp_or_perm }}"
-        sync_apply_individual_ptfs_delayed_option: "{{ delayed_option }}"
-        sync_apply_individual_ptfs_auto_ipl: "{{ auto_ipl }}"
+        sync_apply_individual_ptfs_delete: "{{ delete | default(true) }}"
+        sync_apply_individual_ptfs_apply_all_loaded_ptf: "{{ apply_all_loaded_ptfs | default(true) }}"
+        sync_apply_individual_ptfs_temp_or_perm: "{{ temp_or_perm | default('*TEMP') }}"
+        sync_apply_individual_ptfs_delayed_option: "{{ delayed_option | default('*IMMDLY') }}"
+        sync_apply_individual_ptfs_auto_ipl: "{{ auto_ipl | default(false) }}"
 
     - name: Include check_ptf role again to get the final applied result
       ansible.builtin.include_role:

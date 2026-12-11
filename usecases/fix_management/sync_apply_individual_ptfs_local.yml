@@ -15,13 +15,14 @@
 #                  example values:
 #                  {
 #                    "file_name": "QSJ02958.FILE",
-#                    "file_path": "/home/gjertsen/ansible/ptf_repo/SJ02958/",
+#                    "file_path": "/home/gjertsen/ansible/ptf_repo/SJ02958/QSJ02958.FILE",
 #                    "ptf_id": "SJ02958",
 #                    "release": "V7R4M0",
 #                    "product": "5770SS1"
 #                  }
-#                  Note that the download_list returned by the download module ibmi_download_fix_from_cloud
-#                  will provide the proper input for this parameter.
+#                  file_path is the full path to the save file (directory + filename), as returned
+#                  by ibmi_download_fix_from_cloud. The download_list from that module provides the
+#                  proper input for this parameter directly without modification.
 # target_system -- The target IBM i server that receives and applies the PTFs.
 # delete        -- Specifies whether or not to delete the copied install image on the target server after apply.
 #                  The default value is True.
@@ -36,7 +37,7 @@
 # Command example:
 #
 # ansible-playbook ./sync_apply_individual_ptfs_local.yml -e "{'target_system': 'systemA',
-#     'ptfs_list': [{'file_name': 'QSJ02958.FILE', 'file_path': '/home/gjertsen/ansible/ptf_repo/SJ02958/',
+#     'ptfs_list': [{'file_name': 'QSJ02958.FILE', 'file_path': '/home/gjertsen/ansible/ptf_repo/SJ02958/QSJ02958.FILE',
 #     'ptf_id': 'SJ02958', 'release': 'V7R4M0', 'product': '5770SS1'}],
 #     'apply_all_loaded_ptfs': false, 'temp_or_perm': '*TEMP', 'delayed_option': '*IMMDLY', 'auto_ipl': false,
 #     'delete': true}"

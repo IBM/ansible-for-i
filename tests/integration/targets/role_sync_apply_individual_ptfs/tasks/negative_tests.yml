@@ -1,0 +1,106 @@
+---
+# Negative test cases for role sync_apply_individual_ptfs
+# Copyright (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC IDs: NTC01–NTC02
+# TC selection is controlled by tc_execute / tc_skip variables (see main.yml header).
+#
+# Neither TC needs a cloud download or cloud credentials:
+#   NTC01 points the role at a source file that does not exist on the repo server.
+#   NTC02 passes empty lists directly to the role.
+# test_repo_server is set in main.yml.
+
+# ─── NTC01 ────────────────────────────────────────────────────────────────────
+- name: NTC01 - Missing PTF files on the repo server (file not found)
+  when: (tc_execute is not defined or 'NTC01' in tc_execute) and 'NTC01' not in (tc_skip | default([]))
+  block:
+    - name: NTC01 test role with non-existent PTF files
+      ansible.builtin.include_role:
+        name: sync_apply_individual_ptfs
+      vars:
+        sync_apply_individual_ptfs_not_loaded_list:
+          - ptf_id: "XX99999"
+            product: "5770SS1"
+            file_name: "QXX99999.FILE"
+            file_path: "/nonexistent/path/QXX99999.FILE"
+            release: "V7R6M0"
+        sync_apply_individual_ptfs_already_loaded_list: []
+        sync_apply_individual_ptfs_src_host: "{{ test_repo_server }}"
+        sync_apply_individual_ptfs_delete: true
+        sync_apply_individual_ptfs_apply_all_loaded_ptf: true
+        sync_apply_individual_ptfs_temp_or_perm: "*TEMP"
+        sync_apply_individual_ptfs_delayed_option: "*IMMDLY"
+        sync_apply_individual_ptfs_auto_ipl: false
+      ignore_errors: true
+      register: missing_file_result
+
+    - name: NTC01 assert role return variables are defined even on failure
+      ansible.builtin.assert:
+        that:
+          - sync_apply_individual_ptfs_sync_success_list is defined
+          - sync_apply_individual_ptfs_sync_fail_list is defined
+          - sync_apply_individual_ptfs_load_success_list is defined
+          - sync_apply_individual_ptfs_load_fail_list is defined
+          - sync_apply_individual_ptfs_load_fail_dict is defined
+          - sync_apply_individual_ptfs_apply_fail_with_requisite_list is defined
+          - sync_apply_individual_ptfs_apply_fail_dict is defined
+          - sync_apply_individual_ptfs_requisite_list is defined
+          - sync_apply_individual_ptfs_apply_success_list is defined
+          - sync_apply_individual_ptfs_apply_fail_list is defined
+        fail_msg: "Role return variables not properly defined on failure"
+        success_msg: "Role return variables defined correctly on failure"
+
+    - name: NTC01 assert the missing file is reported in sync_fail_list
+      ansible.builtin.assert:
+        that:
+          - sync_apply_individual_ptfs_sync_fail_list | length == 1
+          - sync_apply_individual_ptfs_sync_success_list | length == 0
+          - "'No such file' in sync_apply_individual_ptfs_sync_fail_list[0]['fail_reason']"
+          - sync_apply_individual_ptfs_load_success_list | length == 0
+          - sync_apply_individual_ptfs_apply_success_list | length == 0
+        fail_msg: "sync_fail_list should contain the missing PTF file: {{ sync_apply_individual_ptfs_sync_fail_list }}"
+        success_msg: "sync_fail_list reports the missing PTF file as expected"
+
+    - name: NTC01 display missing file results
+      ansible.builtin.debug:
+        msg:
+          - "sync_fail_list: {{ sync_apply_individual_ptfs_sync_fail_list }}"
+          - "load_fail_list: {{ sync_apply_individual_ptfs_load_fail_list }}"
+          - "load_fail_dict: {{ sync_apply_individual_ptfs_load_fail_dict }}"
+
+# ─── NTC02 ────────────────────────────────────────────────────────────────────
+- name: NTC02 - Empty not_loaded_list and already_loaded_list
+  when: (tc_execute is not defined or 'NTC02' in tc_execute) and 'NTC02' not in (tc_skip | default([]))
+  block:
+    - name: NTC02 test role with empty lists and apply_all_loaded_ptf=false
+      ansible.builtin.include_role:
+        name: sync_apply_individual_ptfs
+      vars:
+        sync_apply_individual_ptfs_not_loaded_list: []
+        sync_apply_individual_ptfs_already_loaded_list: []
+        sync_apply_individual_ptfs_src_host: "{{ test_repo_server }}"
+        sync_apply_individual_ptfs_delete: true
+        sync_apply_individual_ptfs_apply_all_loaded_ptf: false
+        sync_apply_individual_ptfs_temp_or_perm: "*TEMP"
+        sync_apply_individual_ptfs_delayed_option: "*IMMDLY"
+        sync_apply_individual_ptfs_auto_ipl: false
+      ignore_errors: true
+      register: empty_list_result
+
+    - name: NTC02 display empty list results
+      ansible.builtin.debug:
+        var: empty_list_result
+
+    - name: NTC02 assert role handles empty lists gracefully
+      ansible.builtin.assert:
+        that:
+          - sync_apply_individual_ptfs_sync_success_list is defined
+          - sync_apply_individual_ptfs_sync_success_list | length == 0
+          - sync_apply_individual_ptfs_sync_fail_list | length == 0
+          - sync_apply_individual_ptfs_load_success_list is defined
+          - sync_apply_individual_ptfs_load_success_list | length == 0
+          - sync_apply_individual_ptfs_apply_success_list is defined
+          - sync_apply_individual_ptfs_apply_success_list | length == 0
+        fail_msg: "Role did not handle empty lists correctly"
+        success_msg: "Role handled empty lists correctly"

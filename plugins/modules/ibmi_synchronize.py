@@ -51,10 +51,20 @@ options:
       - The path can be absolute or relative.
     type: str
     default: '~/.ssh/id_rsa'
+  accept_hostkey:
+    description:
+      - If C(true), adds the remote host key to the current user's known_hosts file if it is not already present.
+      - If C(false) (default), the connection will be rejected if the remote host is not already in known_hosts.
+    type: bool
+    default: false
 
 notes:
     - ansible.cfg needs to specify interpreter_python=/QOpenSys/pkgs/bin/python3 under [defaults] section.
     - delegate_to must be set to IBM i node A.
+    - Need to install paramiko package on IBM i node A (the delegate_to host).
+    - The paramiko package on IBM i node A must be version 2.9.0 or later to authenticate
+      with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1),
+      which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
     - Make sure ssh passwordless login works from IBM i node A to IBM i node B.
     - private_key must be a rsa key in the legacy PEM private key format.
     - Doesn't support IASP by now.

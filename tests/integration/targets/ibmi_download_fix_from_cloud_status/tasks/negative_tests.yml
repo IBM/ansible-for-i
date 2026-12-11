@@ -1,0 +1,165 @@
+---
+# Negative test cases for ibmi_download_fix_from_cloud_status module
+# (c) IBM Corporation 2019, 2020
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# Execute/skip list usage:
+#   tc_execute: optional list of TC IDs to run  (e.g. ['STNTC01','STNTC03']) — only those TCs run
+#   tc_skip:    optional list of TC IDs to skip (e.g. ['STNTC02']) — everything else runs
+#   If neither variable is defined, all TCs run (default behaviour).
+#
+# TC dependency notes:
+#   All STNTCs are independent error-path tests — no server state is created.
+#   STNTC01  missing credentials — Ansible parameter validation, instant
+#   STNTC02  incomplete credentials dict — module validation, instant
+#   STNTC03  transaction_list given, no DB row, no directory — synthesized minimal row, no crash
+#   STNTC04  invalid strict_size value — Ansible parameter validation, instant
+#
+
+- name: Set test variables for status negative tests
+  ansible.builtin.set_fact:
+    test_ptf_id: "SJ08667"
+    test_download_dir: "/tmp/ansible_test_status_download_{{ ansible_date_time.epoch }}"
+    test_db_base: "/tmp/ansible_test_status_{{ ansible_date_time.epoch }}"
+    # test_credentials is derived from ibmi_facts in main.yml
+
+# ─── STNTC01 ──────────────────────────────────────────────────────────────────
+- name: STNTC01 - Missing required parameter credentials
+  when: (tc_execute is not defined or 'STNTC01' in tc_execute) and 'STNTC01' not in (tc_skip | default([]))
+  block:
+    - name: STNTC01 call status module without credentials
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "FAKE_TXN"
+      register: missing_cred_result
+      delegate_to: localhost
+      failed_when: false
+      # args[module]: Intentionally missing credentials to test error handling
+      tags:
+        - skip_ansible_lint
+
+    - name: STNTC01 assert missing credentials failed
+      ansible.builtin.assert:
+        that:
+          - missing_cred_result is defined
+          - missing_cred_result.msg is defined
+          - "'missing required arguments: credentials' in missing_cred_result.msg"
+        fail_msg: "Missing credentials should have failed with parameter error"
+        success_msg: "Missing credentials correctly failed"
+
+    - name: STNTC01 display error
+      ansible.builtin.debug:
+        var: missing_cred_result
+
+# ─── STNTC02 ──────────────────────────────────────────────────────────────────
+- name: STNTC02 - Incomplete credentials dict (missing serial_number and country)
+  when: (tc_execute is not defined or 'STNTC02' in tc_execute) and 'STNTC02' not in (tc_skip | default([]))
+  block:
+    - name: STNTC02 set incomplete credentials
+      ansible.builtin.set_fact:
+        incomplete_credentials_stntc02:
+          machine_model: "HEX"
+          machine_type: "9080"
+          # Missing serial_number and country
+
+    - name: STNTC02 call status module with incomplete credentials
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "FAKE_TXN"
+        credentials: "{{ incomplete_credentials_stntc02 }}"
+      register: incomplete_cred_result
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STNTC02 assert incomplete credentials failed
+      ansible.builtin.assert:
+        that:
+          - incomplete_cred_result is defined
+          - incomplete_cred_result.msg is defined
+          - "'Credentials missing required fields' in incomplete_cred_result.msg"
+        fail_msg: "Incomplete credentials should have failed with field error"
+        success_msg: "Incomplete credentials correctly failed"
+
+    - name: STNTC02 display error
+      ansible.builtin.debug:
+        var: incomplete_cred_result
+
+# ─── STNTC03 ──────────────────────────────────────────────────────────────────
+- name: STNTC03 - transaction_list given with no DB row and no directory — synthesized row
+  # When a transaction_list entry has no corresponding DB record and no directory is
+  # supplied, the module synthesizes a minimal PREPARING row and returns it without
+  # crashing (recovery scenario described in module documentation).
+  when: (tc_execute is not defined or 'STNTC03' in tc_execute) and 'STNTC03' not in (tc_skip | default([]))
+  block:
+    - name: STNTC03 set database path
+      ansible.builtin.set_fact:
+        test_db_stntc03: "{{ test_db_base }}_stntc03.sqlite3"
+
+    - name: STNTC03 create empty database (no rows for the test transaction)
+      ansible.builtin.command:
+        cmd: >
+          sqlite3 {{ test_db_stntc03 }}
+          "CREATE TABLE IF NOT EXISTS download_status
+           (id INTEGER PRIMARY KEY, download_status CHAR(20),
+            order_id VARCHAR(100), source CHAR(20));"
+      delegate_to: localhost
+      changed_when: true
+
+    - name: STNTC03 call status module with unknown transaction ID and no directory
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        transaction_list:
+          - "NONEXISTENT_TXN_STNTC03"
+        credentials: "{{ test_credentials }}"
+        database: "{{ test_db_stntc03 }}"
+      register: unknown_txn_result
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STNTC03 assert module did not crash and returned immediately
+      ansible.builtin.assert:
+        that:
+          - unknown_txn_result is defined
+          - unknown_txn_result.status_list is defined
+          - unknown_txn_result.status_list | length == 1
+          - unknown_txn_result.status_list[0].efd_transaction_id == 'NONEXISTENT_TXN_STNTC03'
+          - unknown_txn_result.status_list[0].download_status == 'PREPARING'
+          - "'not found in database' in unknown_txn_result.msg"
+        fail_msg: "Module should synthesize a minimal PREPARING row for unknown transaction without calling EFD"
+        success_msg: "Module correctly synthesized minimal PREPARING row without calling EFD"
+
+    - name: STNTC03 display result
+      ansible.builtin.debug:
+        var: unknown_txn_result
+
+  always:
+    - name: STNTC03 clean up database
+      ansible.builtin.file:
+        path: "{{ test_db_stntc03 }}"
+        state: absent
+      delegate_to: localhost
+      failed_when: false
+
+# ─── STNTC04 ──────────────────────────────────────────────────────────────────
+- name: STNTC04 - Invalid strict_size value
+  when: (tc_execute is not defined or 'STNTC04' in tc_execute) and 'STNTC04' not in (tc_skip | default([]))
+  block:
+    - name: STNTC04 call status module with invalid strict_size
+      ibm.power_ibmi.ibmi_download_fix_from_cloud_status:
+        credentials: "{{ test_credentials }}"
+        strict_size: "not_a_boolean"
+      register: invalid_bool_result
+      delegate_to: localhost
+      failed_when: false
+
+    - name: STNTC04 assert invalid strict_size failed
+      ansible.builtin.assert:
+        that:
+          - invalid_bool_result is defined
+          - invalid_bool_result.msg is defined
+          - "'is not a valid boolean' in invalid_bool_result.msg"
+        fail_msg: "Invalid strict_size should have failed with boolean error"
+        success_msg: "Invalid strict_size correctly failed"
+
+    - name: STNTC04 display error
+      ansible.builtin.debug:
+        var: invalid_bool_result

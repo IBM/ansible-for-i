@@ -6,7 +6,7 @@ __metaclass__ = type
 from ansible import constants as C
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 display = Display()
 
 
@@ -16,7 +16,8 @@ class ActionModule(ActionBase):
         'src',
         'dest',
         'remote_user',
-        'private_key'
+        'private_key',
+        'accept_hostkey'
     ))
 
     def run(self, tmp=None, task_vars=None):

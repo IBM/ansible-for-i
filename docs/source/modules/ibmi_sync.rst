@@ -29,6 +29,21 @@ Parameters
 
 
      
+accept_hostkey
+  If \ :literal:`true`\ , adds the remote host key to the current user's known\_hosts file if it is not already present.
+
+  If \ :literal:`false`\  (default), the connection will be rejected if the remote host is not already in known\_hosts.
+
+  This is equivalent to the \ :literal:`accept\_hostkey`\  option in the \ :ref:`ansible.posix.synchronize <ansible_collections.ansible.posix.synchronize_module>`\  module.
+
+  Only takes effect on first connection to a host. Subsequent connections always validate against known\_hosts.
+
+
+  | **required**: false
+  | **type**: bool
+
+
+     
 dest
   Path on the destination host that will be synchronized from the source.
 
@@ -106,7 +121,9 @@ Notes
 -----
 
 .. note::
-   Need install paramiko package on target IBM i.
+   Need to install paramiko package on IBM i node A (the host running this module).
+
+   The paramiko package on IBM i node A must be version 2.9.0 or later to authenticate with an RSA key to an IBM i node B running OpenSSH 8.8 or later. Older paramiko versions sign only with ssh-rsa (SHA-1), which those servers reject, and the module fails with "Authentication failed" even though the ssh command works.
 
    Make sure ssh passwordless login works from IBM i node A to IBM i node B.
 

@@ -17,9 +17,9 @@
 - block:
   - set_fact:
       superuser: "{{ansible_ssh_user}}"
-      nodeA: "9.5.80.170" # ut25cp50.rch.stglabs.ibm.com
-      nodeB: "9.5.71.132" # ut23p84.rch.stglabs.ibm.com
-      nodeC: "9.5.71.107" # ut23p79.rch.stglabs.ibm.com
+      nodeA: "ut25cp50.rch.stglabs.ibm.com"
+      nodeB: "ut23p84.rch.stglabs.ibm.com"
+      nodeC: "ut23p79.rch.stglabs.ibm.com"
       cuser: "CUSER" # common user with *USER authority, prepared on nodeC for permission test
 
   - name: Add VM to Ansible in-memory inventory

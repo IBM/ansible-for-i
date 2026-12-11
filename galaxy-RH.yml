@@ -15,7 +15,7 @@ namespace: ibm
 name: power_ibmi
 
 # The version of the collection. Must be compatible with semantic versioning
-version: 3.5.1
+version: 3.6.0
 
 # The path to the Markdown (.md) readme file. This path is relative to the root of the collection
 readme: README.md
@@ -90,8 +90,11 @@ build_ignore:
   - tests/integration
   - tests/sanity
   - plugins/modules/ibmi_powervc_os_server_capture.py
-  - changelogs/.plugin-cache.yaml
+  - changelogs
   - .vscode
+  - .bob
+  - Jenkinsfile
+  - docs
 # Ignore PowerVC related roles and use cases for build due to Redhat certification requirement
   - roles/capture_server_via_powervc
   - roles/change_server_state_via_powervc

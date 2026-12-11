@@ -5,6 +5,7 @@
     remote_host: "{{target_system}}"
     remote_user: '{{ansible_ssh_user}}'
     private_key: '/home/{{ansible_ssh_user}}/.ssh/id_rsa'
+    accept_hostkey: true
   register: result_01
   failed_when: result_01.rc != 0
 

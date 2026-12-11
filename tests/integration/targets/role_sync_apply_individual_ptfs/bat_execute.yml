@@ -1,0 +1,12 @@
+# BAT (Build Acceptance Test) execute list for role_sync_apply_individual_ptfs
+#
+# Only NTC02 is included in BAT: it uses empty lists and requires no IBM i side-effects
+# (no PTF download, no file transfer, no install/remove operations), making it fast and safe
+# for every build.
+#
+# All other TCs (PTC01–PTC03, NTC01) need a live IBM i system; the PTCs also need EFD
+# entitlement and paramiko/SSH key access from the repo server to the IBM i. They are excluded
+# from BAT. Run them manually or in overnight CI.
+
+tc_execute:
+  - NTC02

@@ -2,11 +2,20 @@
 # Role for fix_repo_extract_ptf_group_info
 # Call ibm.power_ibmi.ibmi_fix_repo module to get the order information in download_status table, then call ibm.power_ibmi.ibmi_fix_repo module again to extract
 # and update ptf group's information into ptf_group_image_info table in catalog.
+#
+# NOTE: ptf_group_image_info row format.  If the record written here changes, make the
+# matching change in the other places that write ptf_group_image_info rows:
+#   - plugins/modules/ibmi_fix_repo.py  (ptf_group_image_dict, get_group_name_from_txt(),
+#     check_sum(); the canonical schema and readme/checksum handling used by this role)
+#   - plugins/modules/ibmi_download_fix_from_cloud.py  (db_write_ptf_group_info();
+#     sync PTF group *IMAGE download, with its own copy of the schema and readme parsing)
+#   - roles/fix_repo_download_add_ptf_group  (IBM i ibmi_download_fix, initial partial row)
 - name: Find the order information in download_status table
   ibm.power_ibmi.ibmi_fix_repo:
     type: "download_status"
     checksum: true
     action: "find"
+    database: "{{ fix_repo_extract_ptf_group_info_database }}"
     parameters:
       - "{{ {'order_id': fix_repo_extract_ptf_group_info_order_id} }}"
   register: fix_repo_extract_ptf_group_info_fix_repo_find_result
@@ -20,12 +29,14 @@
     type: "ptf_group"
     action: "update"
     checksum: true
+    database: "{{ fix_repo_extract_ptf_group_info_database }}"
     parameters:
       - "{{ {'order_id': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].order_id,
         'file_path': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].file_path,
         'ptf_group_number': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].ptf_group_number,
         'ptf_group_level': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].ptf_group_level,
-        'release_date': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].release_date} }}"
+        'release_date': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].release_date,
+        'source': fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list[0].get('source') | default('fix_management', true)} }}"
   register: fix_repo_extract_ptf_group_info_fix_repo_update_result
   when: fix_repo_extract_ptf_group_info_fix_repo_find_result.success_list | default([]) != []
 

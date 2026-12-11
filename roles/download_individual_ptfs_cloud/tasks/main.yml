@@ -1,0 +1,20 @@
+---
+# Tasks file for download_individual_ptfs_cloud
+- name: Initialize result lists
+  ansible.builtin.set_fact:
+    download_individual_ptfs_cloud_download_success_list: []
+    download_individual_ptfs_cloud_download_fail_list: []
+
+- name: Download PTFs from EFD cloud as save files
+  ansible.builtin.include_tasks: download_individual_ptf_cloud.yml
+  loop: "{{ download_individual_ptfs_cloud_to_be_downloaded_list }}"
+  loop_control:
+    loop_var: download_ptf_cloud
+
+- name: Print the successful download list
+  ansible.builtin.debug:
+    var: download_individual_ptfs_cloud_download_success_list
+
+- name: Print the failed download list
+  ansible.builtin.debug:
+    var: download_individual_ptfs_cloud_download_fail_list

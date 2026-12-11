@@ -18,7 +18,7 @@ from ansible.utils.display import Display
 
 display = Display()
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 
 class TimedOutException(Exception):
@@ -36,6 +36,7 @@ class ActionModule(RebootActionModule, ActionBase):
         'connect_timeout_sec',
         'test_command',
         'msg',
+        'send_msg',
         'how_to_end',
         'controlled_end_delay_time',
         'reboot_type',
@@ -81,6 +82,7 @@ class ActionModule(RebootActionModule, ActionBase):
     DEFAULT_END_SUBSYSTEM_OPTION = '*DFT'
     DEFAULT_TIMEOUT_OPTION = '*CONTINUE'
     DEFAULT_PARAMETERS = ''
+    DEFAULT_SEND_MSG = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -219,21 +221,25 @@ class ActionModule(RebootActionModule, ActionBase):
 
         display.vvv(f"{self._task.action}: rebooting server...")
         delay_time = self._task.args.get('pre_reboot_delay', self.DEFAULT_PRE_REBOOT_DELAY)
-        notify_message = self._task.args.get('msg', self.DEFAULT_MSG)
-        send_message_command = f"QSYS/SNDBRKMSG MSG('{notify_message}, SYSTEM GOING DOWN IN {delay_time} SECONDS') TOMSGQ(*ALLWS)"
-        display.vvv(f"{self._task.action}: send rebooting notice message to all users...")
-        try:
-            self._execute_module(
-                task_vars=task_vars,
-                module_name='ibm.power_ibmi.ibmi_cl_command',
-                module_args={
-                    "cmd": send_message_command,
-                    "become_user": become_user,
-                    "become_user_password": become_user_password
-                }
-            )
-        except Exception as inst:
-            display.vvv(f"{self._task.action}: send rebooting notice message failed: '{inst}'")
+        send_msg = self._task.args.get('send_msg', self.DEFAULT_SEND_MSG)
+        if send_msg:
+            notify_message = self._task.args.get('msg', self.DEFAULT_MSG)
+            send_message_command = f"QSYS/SNDBRKMSG MSG('{notify_message}, SYSTEM GOING DOWN IN {delay_time} SECONDS') TOMSGQ(*ALLWS)"
+            display.vvv(f"{self._task.action}: send rebooting notice message to all users...")
+            try:
+                self._execute_module(
+                    task_vars=task_vars,
+                    module_name='ibm.power_ibmi.ibmi_cl_command',
+                    module_args={
+                        "cmd": send_message_command,
+                        "become_user": become_user,
+                        "become_user_password": become_user_password
+                    }
+                )
+            except Exception as inst:
+                display.vvv(f"{self._task.action}: send rebooting notice message failed: '{inst}'")
+        else:
+            display.vvv(f"{self._task.action}: send_msg is false, skipping SNDBRKMSG")
 
         display.vvv(f"{self._task.action}: Waiting for {delay_time} seconds to reboot")
         time.sleep(int(delay_time))

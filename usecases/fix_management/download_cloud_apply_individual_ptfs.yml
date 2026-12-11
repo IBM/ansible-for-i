@@ -1,0 +1,106 @@
+# Copyright (c) IBM Corporation 2019, 2025
+# Apache License, Version 2.0 (see https://opensource.org/licenses/Apache-2.0)
+#
+# download_cloud_apply_individual_ptfs.yml
+#
+# Description:
+#   Download an individual PTF from the EFD cloud as a save file and apply it to a
+#   target IBM i system.
+#
+#   Steps:
+#     1. Download each PTF synchronously to the control node via the
+#        download_individual_ptfs_cloud role (ibmi_download_fix_from_cloud,
+#        wait=true).  Each PTF lands in its own subdirectory under `directory`.
+#        When use_repo_db=true (default) the single_ptf_info catalog record is
+#        written immediately on completion.
+#     2. Transfer the save files to the target IBM i system and load and apply
+#        via sync_apply_individual_ptfs.yml.
+#
+# Parameters:
+#   ptfs_list       -- List of PTF IDs to download and apply (e.g. ['SJ11643']).
+#   credentials     -- EFD machine credentials dict:
+#                      {machine_model, machine_type, serial_number, country}
+#   directory       -- Base directory on the control node for downloaded files.
+#                      Each PTF is placed in a <ptf_id> subdirectory.
+#   target_system   -- Target IBM i host (from Ansible inventory).
+#   repo_server     -- Host that stores the downloaded PTF files and transfers
+#                      them to the target IBM i. Default: 'localhost'.
+#   database        -- Path to the SQLite3 repo database on the control node.
+#                      Default: '~/ibmi_ansible/fix_management/repo.sqlite3'.
+#   include_requisites -- Include requisite PTFs in the download. Default: false.
+#   delete          -- Delete save files from target IBM i after apply. Default: true.
+#   temp_or_perm    -- '*TEMP' or '*PERM'. Default: '*TEMP'.
+#   delayed_option  -- '*YES', '*NO', or '*IMMDLY'. Default: '*IMMDLY'.
+#   auto_ipl        -- Automatically IPL if required. Default: false.
+#
+# Command examples:
+#   # Single PTF, control node as repo_server (default):
+#   ansible-playbook ./download_cloud_apply_individual_ptfs.yml \
+#     -e "{'target_system': 'ibmi_server',
+#          'ptfs_list': ['SJ11643'],
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo'}"
+#
+#   # Multiple PTFs, explicit repo_server, keep save files after apply:
+#   ansible-playbook ./download_cloud_apply_individual_ptfs.yml \
+#     -e "{'target_system': 'ibmi_server',
+#          'repo_server': 'reposerver',
+#          'ptfs_list': ['SJ11643', 'SI73543', 'SI73430'],
+#          'credentials': {'machine_model': 'HEX', 'machine_type': '9080',
+#                          'serial_number': '9999A99', 'country': 'US'},
+#          'directory': '/home/ansible/ptf_repo',
+#          'delete': false}"
+
+---
+- name: Download individual PTFs from EFD cloud and apply to target IBM i
+  hosts: '{{ target_system | default([]) }}'
+  gather_facts: false
+
+  vars:
+    repo_server: "{{ repo_server | default('localhost') }}"
+
+  tasks:
+    - name: Build PTF list for download role
+      ansible.builtin.set_fact:
+        _ptfs_to_download: "{{ _ptfs_to_download | default([]) + [{'ptf_id': item}] }}"
+      loop: "{{ ptfs_list }}"
+
+    - name: Download individual PTFs from EFD cloud as save files
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.download_individual_ptfs_cloud
+      vars:
+        download_individual_ptfs_cloud_to_be_downloaded_list: "{{ _ptfs_to_download }}"
+        download_individual_ptfs_cloud_credentials: "{{ credentials }}"
+        download_individual_ptfs_cloud_directory: "{{ directory }}"
+        download_individual_ptfs_cloud_download_server: "{{ repo_server }}"
+        download_individual_ptfs_cloud_include_requisites: "{{ include_requisites | default(false) }}"
+        download_individual_ptfs_cloud_database: "{{ database | default('~/ibmi_ansible/fix_management/repo.sqlite3') }}"
+
+    - name: Fail if no PTFs were downloaded successfully
+      ansible.builtin.fail:
+        msg: "No PTFs were downloaded successfully. Check download_individual_ptfs_cloud_download_fail_list."
+      when: download_individual_ptfs_cloud_download_success_list == []
+
+    - name: Sync and apply downloaded PTFs to target IBM i
+      ansible.builtin.include_role:
+        name: ibm.power_ibmi.sync_apply_individual_ptfs
+      vars:
+        sync_apply_individual_ptfs_not_loaded_list: "{{ download_individual_ptfs_cloud_download_success_list }}"
+        sync_apply_individual_ptfs_src_host: "{{ repo_server }}"
+        sync_apply_individual_ptfs_already_loaded_list: []
+        sync_apply_individual_ptfs_delete: "{{ delete | default(true) }}"
+        sync_apply_individual_ptfs_apply_all_loaded_ptf: true
+        sync_apply_individual_ptfs_temp_or_perm: "{{ temp_or_perm | default('*TEMP') }}"
+        sync_apply_individual_ptfs_delayed_option: "{{ delayed_option | default('*IMMDLY') }}"
+        sync_apply_individual_ptfs_auto_ipl: "{{ auto_ipl | default(false) }}"
+
+    - name: Display results
+      ansible.builtin.debug:
+        msg:
+          downloaded_ok: "{{ download_individual_ptfs_cloud_download_success_list | map(attribute='ptf_id') | list }}"
+          download_failed: "{{ download_individual_ptfs_cloud_download_fail_list }}"
+          load_success: "{{ sync_apply_individual_ptfs_load_success_list | default([]) }}"
+          load_failed: "{{ sync_apply_individual_ptfs_load_fail_list | default([]) }}"
+          apply_success: "{{ sync_apply_individual_ptfs_apply_success_list | default([]) }}"
+          apply_failed: "{{ sync_apply_individual_ptfs_apply_fail_list | default([]) }}"

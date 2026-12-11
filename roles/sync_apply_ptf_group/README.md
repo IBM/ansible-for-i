@@ -8,8 +8,8 @@ Role Variables
 
 | Variable                                | Type          | Description                                                        |
 |-----------------------------------------|---------------|--------------------------------------------------------------------|
-| `sync_apply_ptf_group_ptf_group_info`   | dict          | The ptf group's information. file_path and file_name are required. file_path must be a folder, and all of this
-ptf group's files should be in this folder. |
+| `sync_apply_ptf_group_ptf_group_info`   | dict          | The ptf group's information. Only file_path is required and used. file_path must be a folder (a trailing slash is allowed), and all of this
+ptf group's files should be in this folder; the role recursively finds the .BIN and .TXT files in it. Other keys, such as file_name, are ignored. |
 | `sync_apply_ptf_group_src_host`         | str           | The system that has the src ptf group's files, which will be transferred to the target system.|
 | `sync_apply_ptf_group_dest`             | str           | The path that ptf group files would be transferred to. Default is "~/PTF/ptfgroup".  |
 | `sync_apply_ptf_group_delete`           | bool          | Whether or not to delete the PTF group install dir after apply. The default is True.  |
@@ -32,7 +32,7 @@ Example Playbook
   hosts: testhost
 
   vars:
-    sync_apply_ptf_group_ptf_group_info: { 'file_path': '/QIBM/UserData/OS/Service/ECS/PTF/2025910369', 'file_name': ['S8404V01.BIN'] }
+    sync_apply_ptf_group_ptf_group_info: { 'file_path': '/QIBM/UserData/OS/Service/ECS/PTF/2025910369' }
     sync_apply_ptf_group_src_host: "{{ src_host }}"
     sync_apply_ptf_group_ptf_omit_list: [{'5770SS1': 'SI78582'}, {'5770ss1': 'SI78544'}]
 

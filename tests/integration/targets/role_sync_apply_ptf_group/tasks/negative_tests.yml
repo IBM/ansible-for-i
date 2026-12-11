@@ -1,0 +1,108 @@
+---
+# Negative test cases for role sync_apply_ptf_group
+# Copyright (c) IBM Corporation 2019, 2026
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC IDs: NTC01–NTC02
+# TC selection is controlled by tc_execute / tc_skip variables (see main.yml header).
+#
+# Neither TC needs a cloud download or cloud credentials, and neither applies anything on
+# the IBM i. Both leave no PTF group files to transfer, so the role reports a failure.
+# test_repo_server, test_repo_dir and test_dest_dir are set in main.yml.
+
+# ─── NTC01 ────────────────────────────────────────────────────────────────────
+- name: NTC01 - PTF group file_path does not exist on the repo server
+  when: (tc_execute is not defined or 'NTC01' in tc_execute) and 'NTC01' not in (tc_skip | default([]))
+  block:
+    - name: NTC01 test role with a non-existent file_path
+      ansible.builtin.include_role:
+        name: sync_apply_ptf_group
+      vars:
+        sync_apply_ptf_group_ptf_group_info: { 'file_path': '/1233211234567', 'file_name': ['S8404V01.BIN'] }
+        sync_apply_ptf_group_src_host: "{{ test_repo_server }}"
+        sync_apply_ptf_group_dest: "{{ test_dest_dir }}"
+      ignore_errors: true
+
+    - name: NTC01 assert role return variables are defined even on failure
+      ansible.builtin.assert:
+        that:
+          - sync_apply_ptf_group_sync_result is defined
+          - sync_apply_ptf_group_apply_result is defined
+          - sync_apply_ptf_group_sync_apply_fail is defined
+        fail_msg: "Role return variables not properly defined on failure"
+        success_msg: "Role return variables defined correctly on failure"
+
+    - name: NTC01 display sync result
+      ansible.builtin.debug:
+        var: sync_apply_ptf_group_sync_result
+
+    - name: NTC01 assert nothing was transferred and nothing was applied
+      ansible.builtin.assert:
+        that:
+          - sync_apply_ptf_group_sync_apply_fail
+          - '"No files were successfully transferred." in sync_apply_ptf_group_sync_result.msg'
+          - sync_apply_ptf_group_sync_result.fail_list is defined
+          - sync_apply_ptf_group_apply_result.rc is not defined
+        fail_msg: "Role did not report the missing file_path: {{ sync_apply_ptf_group_sync_result }}"
+        success_msg: "Role reported the missing file_path as expected"
+
+  always:
+    - name: NTC01 remove the staging base directory from the target (cleanup)
+      ansible.builtin.file:
+        path: "{{ test_dest_dir }}"
+        state: absent
+      ignore_errors: true
+
+# ─── NTC02 ────────────────────────────────────────────────────────────────────
+# The file_path of a download ends with a slash. The role must strip it so that the staging
+# directory is <dest>/<directory name> and not <dest> itself (which would then be cleared).
+- name: NTC02 - PTF group file_path with trailing slash and no image files
+  when: (tc_execute is not defined or 'NTC02' in tc_execute) and 'NTC02' not in (tc_skip | default([]))
+  block:
+    - name: NTC02 create an empty directory on the repo server
+      ansible.builtin.file:
+        path: "{{ test_repo_dir }}_empty"
+        state: directory
+        mode: '0755'
+      delegate_to: "{{ test_repo_server }}"
+
+    - name: NTC02 test role with a file_path that ends with a slash and holds no .BIN or .TXT files
+      ansible.builtin.include_role:
+        name: sync_apply_ptf_group
+      vars:
+        sync_apply_ptf_group_ptf_group_info: { 'file_path': "{{ test_repo_dir }}_empty/" }
+        sync_apply_ptf_group_src_host: "{{ test_repo_server }}"
+        sync_apply_ptf_group_dest: "{{ test_dest_dir }}"
+      ignore_errors: true
+
+    - name: NTC02 assert role return variables are defined even on failure
+      ansible.builtin.assert:
+        that:
+          - sync_apply_ptf_group_sync_result is defined
+          - sync_apply_ptf_group_apply_result is defined
+          - sync_apply_ptf_group_sync_apply_fail is defined
+        fail_msg: "Role return variables not properly defined on failure"
+        success_msg: "Role return variables defined correctly on failure"
+
+    - name: NTC02 assert the trailing slash was stripped and nothing was applied
+      ansible.builtin.assert:
+        that:
+          - sync_apply_ptf_group_path == test_dest_dir + '/' + (test_repo_dir | basename) + '_empty'
+          - sync_apply_ptf_group_sync_apply_fail
+          - sync_apply_ptf_group_apply_result.rc is not defined
+        fail_msg: "Unexpected staging directory or result: {{ sync_apply_ptf_group_path }}"
+        success_msg: "Trailing slash stripped; staging directory is {{ sync_apply_ptf_group_path }}"
+
+  always:
+    - name: NTC02 remove the staging base directory from the target (cleanup)
+      ansible.builtin.file:
+        path: "{{ test_dest_dir }}"
+        state: absent
+      ignore_errors: true
+
+    - name: NTC02 remove the empty directory from the repo server (cleanup)
+      ansible.builtin.file:
+        path: "{{ test_repo_dir }}_empty"
+        state: absent
+      delegate_to: "{{ test_repo_server }}"
+      ignore_errors: true

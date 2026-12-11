@@ -1,0 +1,121 @@
+---
+# Integration tests for role sync_apply_ptf_group
+# Copyright (c) IBM Corporation 2019, 2026
+# GNU General Public License v3 or later (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt )
+#
+# TC selection usage (set in tests/integration/integration_config.yml):
+#   tc_execute: optional list of TC IDs to run  (e.g. ['PTC01','NTC02']) — only those TCs run
+#   tc_skip:    optional list of TC IDs to skip (e.g. ['PTC01']) — everything else runs
+#   If neither variable is defined, all TCs run (default behaviour).
+#
+# Positive TCs: PTC01        (positive_tests.yml)
+# Negative TCs: NTC01–NTC02  (negative_tests.yml)
+#
+# BAT subset — see bat_execute.yml:
+#   NTC01, NTC02 (no cloud download, nothing applied on the IBM i)
+#   PTC01 downloads a PTF group image and applies it, so it is not in BAT.
+#
+# Test topology
+#   The role copies PTF group image files from a "repo server" (the host that holds the
+#   downloaded files, role variable sync_apply_ptf_group_src_host) to the IBM i test host
+#   (the inventory host, "testhost"), then applies them with an image catalog.
+#   The repo server is selected with the optional integration_config.yml variable
+#   repo_server (default: localhost, i.e. the Linux ansible control node).
+#   Only the localhost repo server is covered at present.
+#   TODO: add a case with a separate IBM i repo server (needs a 2nd IBM i node).
+#
+# Repo server requirements
+#   The role uses ibmi_synchronize_files, which runs on the repo server and uses paramiko with
+#   SSH key access to the IBM i test host. The key file is taken from the optional
+#   integration_config.yml variable ibmi_ssh_private_key_file (set by Jenkins); when it is not
+#   set the module default (~/.ssh/id_rsa) is used.
+#
+# PTC01 downloads a PTF group image from the IBM EFD cloud. The group ID depends on the
+# release of the IBM i test host (test_ptf_groups below), and the cloud (EFD) machine
+# credentials are derived at run time from the IBM i test host using ibmi_facts, so no
+# serial number needs to be supplied by hand or by Jenkins:
+#   machine_model / machine_type / serial_number  <- system_status
+#   country                                       <- system_values QCNTRYID
+#   release (group ID selection)                  <- system_info OS_VERSION / OS_RELEASE
+# ibmi_facts returns MACHINE_MODEL and SERIAL_NUMBER with a leading blank
+# (e.g. ' HEX', ' 1355A28'), so the values are trimmed.
+# The facts are only gathered when PTC01 will run (test_need_ptf_download); the resulting
+# test_credentials and test_ptf_group facts are used by positive_tests.yml.
+
+- name: Set repo server and determine whether a PTF group download (and cloud credentials) is needed
+  ansible.builtin.set_fact:
+    test_repo_server: "{{ repo_server | default('localhost') }}"
+    test_need_ptf_download: >-
+      {{
+        (tc_execute is not defined or 'PTC01' in tc_execute)
+        and 'PTC01' not in (tc_skip | default([]))
+      }}
+    # Staging directory on the IBM i test host and working directory on the repo server.
+    # Fixed names, removed again by the TCs.
+    test_dest_dir: "~/ansible_test_sync_apply_ptf_group"
+    test_repo_dir: "/tmp/ansible_test_sync_apply_ptf_group"
+    # Group used for each IBM i release; a small group that is good for test.
+    test_ptf_groups:
+      '7.2': 'SF99714'
+      '7.3': 'SF99723'
+      '7.4': 'SF99663'
+      '7.5': 'SF99953'
+      '7.6': 'SF99962'
+
+- name: Derive cloud machine credentials and PTF group from the IBM i test host
+  when: test_need_ptf_download | bool
+  block:
+    - name: Gather IBM i system info facts for the PTF group selection
+      ibm.power_ibmi.ibmi_facts:
+        filter: system_info
+      register: cloud_creds_info
+
+    - name: Gather IBM i system status facts for cloud credentials
+      ibm.power_ibmi.ibmi_facts:
+        filter: system_status
+      register: cloud_creds_status
+
+    - name: Gather IBM i system values facts for cloud credentials
+      ibm.power_ibmi.ibmi_facts:
+        filter: system_values
+      register: cloud_creds_values
+
+    - name: Set cloud machine credentials
+      ansible.builtin.set_fact:
+        test_credentials:
+          machine_model: "{{ cloud_creds_status.ansible_facts.system_status.MACHINE_MODEL | trim }}"
+          machine_type: "{{ cloud_creds_status.ansible_facts.system_status.MACHINE_TYPE | trim }}"
+          serial_number: "{{ cloud_creds_status.ansible_facts.system_status.SERIAL_NUMBER | trim }}"
+          country: "{{ cloud_creds_values.ansible_facts.system_values.QCNTRYID | trim }}"
+        test_os_release: >-
+          {{ cloud_creds_info.ansible_facts.system_info.OS_VERSION | string | trim }}.{{
+          cloud_creds_info.ansible_facts.system_info.OS_RELEASE | string | trim }}
+
+    - name: Assert derived cloud machine credentials look valid and a PTF group is known for the release
+      ansible.builtin.assert:
+        that:
+          - test_credentials.machine_model | length > 0
+          - test_credentials.machine_type | length == 4
+          - test_credentials.serial_number | length == 7
+          - test_credentials.country | length == 2
+          - test_os_release in test_ptf_groups
+        fail_msg: "Could not derive valid cloud machine credentials, or no PTF group is defined for IBM i {{ test_os_release }}"
+        success_msg: "Derived cloud machine credentials from ibmi_facts; IBM i {{ test_os_release }}"
+
+    - name: Set the PTF group to be used
+      ansible.builtin.set_fact:
+        test_ptf_group: "{{ test_ptf_groups[test_os_release] }}"
+
+# module_defaults pass the Jenkins SSH key file to every ibmi_synchronize_files call made by
+# the role under test. omit leaves the module default in place.
+# module_defaults is not valid on include_tasks, so it is set on a block around the includes.
+- name: Run test cases with the SSH key file for ibmi_synchronize_files
+  module_defaults:
+    ibm.power_ibmi.ibmi_synchronize_files:
+      private_key: "{{ ibmi_ssh_private_key_file | default(omit) }}"
+  block:
+    - name: Include positive test cases
+      ansible.builtin.include_tasks: positive_tests.yml
+
+    - name: Include negative test cases
+      ansible.builtin.include_tasks: negative_tests.yml

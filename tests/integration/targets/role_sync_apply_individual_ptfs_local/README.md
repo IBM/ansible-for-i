@@ -17,9 +17,14 @@ Before running these tests, you need to:
    - Python 3 must be installed on the IBM i system
    - Proper user permissions for PTF operations
 
-2. **Update Test Variables**: Replace placeholder values with actual test data:
+2. **Test Variables**:
    - `test_ptf_id`: PTF `SJ08667` is a small PTF for 7.6 release (replace if needed)
-   - `test_credentials`: Update with valid machine credentials for PTF download
+   - `test_credentials` (used for the initial cloud download) is **derived automatically** in
+     `tasks/main.yml` from the IBM i test host using `ibmi_facts`; no manual edit or Jenkins
+     parameter is needed. It is only derived when a TC that downloads a PTF will run:
+     - `machine_model`, `machine_type`, `serial_number`: `system_status` fact
+       (`MACHINE_MODEL`, `MACHINE_TYPE`, `SERIAL_NUMBER`)
+     - `country`: `system_values` fact `QCNTRYID`
    - PTF product and release are automatically extracted from download results
 
 3. **Network Access**: Control node needs internet access to download PTFs from IBM's cloud
@@ -33,40 +38,76 @@ Before running these tests, you need to:
 
 ### Positive Tests
 
-1. **TC01 - Single PTF with Delete False**: Downloads and applies PTF with delete option false
-2. **TC02 - Already Loaded PTF**: Loads PTF first, then applies it using the role
-3. **TC03 - Single PTF with Delete True**: Downloads and applies PTF with delete option true
-4. **TC04 - Permanent Apply with Delayed Option**: Currently skipped for now
-5. **TC05 - Immediate Temp Apply**: Tests immediate temporary application
+| TC | Description | BAT |
+|----|-------------|-----|
+| PTC01 | Sync and apply single PTF with delete=false | — |
+| PTC02 | Apply already loaded PTF (load_ptf role first, then role under test) | — |
+| PTC03 | Sync and apply single PTF with delete=true | — |
+| PTC04 | Permanent apply with delayed option (skipped by default — cannot be removed) | — |
+| PTC05 | Immediate temporary apply (*TEMP + *IMMDLY) | — |
 
 ### Negative Tests
 
-1. **TC01 - Missing PTF Files**: Tests with non-existent PTF files
-2. **TC02 - Empty Lists**: Tests with empty not_loaded_list and already_loaded_list
+| TC | Description | BAT |
+|----|-------------|-----|
+| NTC01 | Missing PTF files — sync_fail_list must be non-empty | — |
+| NTC02 | Empty not_loaded_list and already_loaded_list — role handles gracefully | ✓ |
+
+**BAT** = included in the Jenkins Build Acceptance Test run via `bat_execute.yml`.
+Only NTC02 is in BAT (no IBM i side-effects). All other TCs require a live IBM i system.
 
 ## Running the Tests
+
+Run these tests with `ansible-test integration`, which sets up the collection
+environment, loads `tests/integration/integration_config.yml`, and injects its
+variables into the test playbook.
+
+`ansible-test integration` does not accept `-e` extra-vars on the command line.
+To select or skip TCs, write `tc_execute` or `tc_skip` into
+`tests/integration/integration_config.yml` before the run.
 
 ### Run All Tests
 ```bash
 ansible-test integration role_sync_apply_individual_ptfs_local
 ```
 
-### Run Against Specific Host
+### Run BAT TCs Only
+```yaml
+# tests/integration/integration_config.yml
+tc_execute:
+  - NTC02
+```
 ```bash
-ansible-playbook -i inventory tests/integration/targets/role_sync_apply_individual_ptfs_local/tasks/main.yml
+ansible-test integration role_sync_apply_individual_ptfs_local
 ```
 
-### Run Specific Test File
+### Run Specific TCs
+```yaml
+# tests/integration/integration_config.yml
+tc_execute:
+  - PTC01
+  - PTC03
+```
 ```bash
-ansible-playbook -i inventory tests/integration/targets/role_sync_apply_individual_ptfs_local/tasks/positive_tests.yml
-ansible-playbook -i inventory tests/integration/targets/role_sync_apply_individual_ptfs_local/tasks/negative_tests.yml
+ansible-test integration role_sync_apply_individual_ptfs_local
+```
+
+### Skip Specific TCs
+```yaml
+# tests/integration/integration_config.yml
+tc_skip:
+  - PTC04
+  - PTC05
+```
+```bash
+ansible-test integration role_sync_apply_individual_ptfs_local
 ```
 
 ## Expected Results
 
 ### Positive Tests
 All tests should pass when:
-- Valid machine credentials are provided for PTF download
+- The IBM i test host has EFD entitlement for the PTF (credentials are derived from the host)
 - The IBM i target system is accessible
 - Proper permissions are configured
 - Dependencies (check_ptf, load_ptf, load_apply_ptfs roles) are available
@@ -125,7 +166,7 @@ If tests fail:
 
 2. **PTF Download Issues**:
    - Ensure control node has internet access
-   - Verify machine credentials are valid
+   - Verify the test host has EFD entitlement (credentials are derived from it by `ibmi_facts`)
    - Check entitlement for the PTF
 
 3. **PTF Issues**:
@@ -146,22 +187,12 @@ If tests fail:
 
 ## TODO Items
 
-The following placeholders need to be replaced before running tests:
+The following need to be confirmed before running tests:
 - [ ] `test_ptf_id`: PTF `SJ08667` is a small PTF for 7.6 release (replace if needed)
-- [ ] `test_credentials`: Update with valid machine credentials
 - [ ] Configure IBM i target system in inventory
 - [ ] Ensure dependent roles (check_ptf, load_ptf, load_apply_ptfs) are available
 
 ## Example Test Execution
 
 ```bash
-# Set up inventory
-cat > test_inventory.ini << EOF
-[ibmi]
-test_system ansible_host=your.ibmi.system ansible_user=youruser
-EOF
-
-# Run positive tests only
-ansible-playbook -i test_inventory.ini \
-  tests/integration/targets/role_sync_apply_individual_ptfs_local/tasks/positive_tests.yml \
-  -e "test_ptf_id=SJ08500"
+ansible-test integration role_sync_apply_individual_ptfs_local

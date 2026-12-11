@@ -1,0 +1,28 @@
+# BAT (Build Acceptance Test) execute list for ibmi_download_fix_from_cloud_status
+#
+# These test cases are run on every Jenkins build as a fast smoke test.
+# Only the TCs listed here will execute when this file is loaded as tc_execute.
+#
+# ID prefix convention:
+#   STPCT = positive test (positive_tests.yml)
+#   STNTC = negative test (negative_tests.yml)
+#
+# All STPCT01–STPCT08 are offline (no EFD API calls) and are included in BAT.
+# STPCT09 is excluded from BAT — it contacts the live EFD API and polls for a
+#   full *IMAGE download to complete (long-running).
+#
+# All STNTCs are instant parameter/validation checks; all included in BAT.
+
+tc_execute:
+  - STPCT01
+  - STPCT02
+  - STPCT03
+  - STPCT04
+  - STPCT05
+  - STPCT06
+  - STPCT07
+  - STPCT08
+  - STNTC01
+  - STNTC02
+  - STNTC03
+  - STNTC04

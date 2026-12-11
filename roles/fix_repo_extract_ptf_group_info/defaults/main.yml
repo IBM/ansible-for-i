@@ -1,0 +1,4 @@
+---
+# Default database path matches ibmi_fix_repo module default for backward compatibility.
+# Override by passing database='/path/to/repo.sqlite3' when invoking the role.
+fix_repo_extract_ptf_group_info_database: '/etc/ibmi_ansible/fix_management/repo.sqlite3'

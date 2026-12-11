@@ -22,7 +22,10 @@
   loop: "{{ apply_ptf_apply_fix_result.job_log }}"
   loop_control:
     loop_var: job_log_var
-  when: apply_ptf_apply_fix_result.failed != 0
+  when:
+    - apply_ptf_apply_fix_result.job_log is defined
+    - apply_ptf_apply_fix_result.job_log | length > 0
+    - apply_ptf_apply_fix_result.failed | default(0) != 0
 
 - name: Get apply_ptf_apply_fail_with_requisite_list
   ansible.builtin.set_fact:

@@ -6,7 +6,7 @@ __metaclass__ = type
 from ansible import constants as C
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 display = Display()
 
 
@@ -17,6 +17,7 @@ class ActionModule(ActionBase):
         'dest',
         'remote_user',
         'private_key',
+        'accept_hostkey',
     ))
 
     def run(self, tmp=None, task_vars=None):
@@ -83,7 +84,7 @@ class ActionModule(ActionBase):
         result.update(self._execute_module('ibm.power_ibmi.ibmi_sync_files', module_args=_tmp_args, task_vars=task_vars))
         result['failed'] = result['rc']
 
-        if 'SyntaxError' in result.get('exception', result.get('msg', '')):
+        if 'SyntaxError' in str(result.get('exception', result.get('msg', ''))):
             result['exception'] = result['msg']
             result['msg'] = ('SyntaxError parsing module.  Perhaps invoking "python" on delegate_to machine invokes python3. '
                              'You can set ansible_python_interpreter for the delegate_to machine to the location of python2 to fix this')

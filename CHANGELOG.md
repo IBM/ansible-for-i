@@ -1,5 +1,96 @@
 # Change Log
 
+## v3.6.0 (2026-12-11)
+
+This release focuses on expanding the cloud download support for IBM Concert to include downloading virtual/ISO images such as for PTF groups with asynchronous download capability to a Linux server. A Linux repository server with a repository database is also introduced with the level 2 core repository server functionality (a subset of the IBM i level 2 repository server capability). Additional items include: Ansible core 2.20 support, security fixes for the ssh/paramiko file transfer modules and plugins, various other fixes and enhancement, new example and use case playbooks, and some integration test improvements.
+
+### New modules
+
+- ibmi_download_fix_from_cloud_status: check and complete asynchronous cloud downloads started with
+  ibmi_download_fix_from_cloud (for both save files and image files), including populating the repository database when one is used.
+
+### New roles
+
+- download_individual_ptfs_cloud: download multiple individual PTFs with the cloud API.
+
+### Security fixes
+
+Fixes for internal GitHub security issue 254.
+- ibmi_fix_check: fix the regular expression matching of the URL hostname.
+- ibmi_synchronize, ibmi_synchronize_files, ibmi_sync, and ibmi_sync_files: by default only ssh known
+  hosts / host keys are now allowed for the paramiko ssh connection. Use the new optional parameter `accept_hostkey` to accept any host key without verification (providing the prior behavior), or pre-populate the
+  known hosts file for new servers before the sync / synchronize. Otherwise an error is reported that the server is not in the ssh known_hosts file.
+
+### Github issues
+
+- Added Github issue 251 enhancement for the ibmi_reboot module: <https://github.com/IBM/ansible-for-i/issues/251>
+
+### Additional bug fixes
+
+- ibmi_user_and_group: properly handle passwords with special characters (some special characters previously caused
+  an error with create or change profile).
+- ibmi_sqlite3, ibmi_fix_repo, ibmi_fix_repo_lv1: remove use of `sqlite3.version`, which was removed in Python 3.14.
+- fix_repo_extract_ptf_group_info: fix a bug with the repository database populate.
+- configure_passwordless_ssh_login: fix an install key ordering issue.
+- sync_apply_individual_ptfs: always call the load_apply_ptfs role, even when there is nothing to transfer or
+  apply, so that the role return variables (for example `sync_apply_individual_ptfs_load_success_list`) are
+  reinitialized. Previously a call with an empty or failed transfer returned the results of an earlier call
+  in the same play. This matches sync_apply_individual_ptfs_local.
+- sync_apply_ptf_group: strip a trailing slash from the PTF group `file_path` before composing the staging
+  directory. Previously a path such as `/home/user/ptf_repo/SF99965/` produced the staging base directory itself
+  as the target, which would then be cleared. Also replace only a leading `~` in the staging path.
+
+### Major changes
+
+- ibmi_download_fix_from_cloud:
+  - Add virtual image support (`delivery_format='*IMAGE'`), which allows the download of PTF groups
+    including TRs and cumulatives. The cloud API protocol is a two phase process (request the image, then poll
+    for the download URLs once the image is available), and then followed by the image download.
+  - Add asynchronous downloads (`wait=false`) for both save files and image files. Use
+    ibmi_download_fix_from_cloud_status to check on and complete the download.
+  - Add optional repository database integration (`use_repo_db`, `database`) to support a Linux L2 repository server
+    for cloud download. A synchronous group PTF download now populates the repository database after completion,
+    matching the behavior for individual PTFs. An asynchronous download requires the status check to populate it.
+  - Fast error detection for authorization failures instead of waiting for the full polling timeout.
+- Roles sync_apply_individual_ptfs and sync_apply_ptf_group are compatible with the cloud download. The cover
+  letter location in sync_apply_individual_ptfs is now inferred from the PTF `file_path` (a path under `/qsys.lib`
+  uses `QAPZCOVER.FILE` on the repo server; any other path uses the `.MBR` file next to the `.FILE` save file), so
+  PTFs downloaded with ibmi_download_fix_from_cloud work whether or not a repository database is used. Cleanup
+  after apply now deletes the transferred save file in the target library rather than the source `file_path`.
+- Roles fix_repo_extract_ptf_group_info, fix_repo_download_add_ptf_group, fix_repo_check_ptf_group and related
+  fix repo roles allow the cloud download repository database to be in a different location (home directory default)
+  than the IBM i repository server database (`/etc` locaiton default).
+- New fix management use case playbooks for cloud download (individual PTFs and PTF groups, with or without
+  status checking and apply), plus the sample playbooks ibmi-cloud-credentials.yml (determine the IBM i
+  entitlement credentials for the cloud API) and ibmi-show-fix-repo-db.yml. The fix management use case README
+  documents the Level 2 Linux repository server solution with cloud download.
+
+### Other improvements
+
+- Support for Ansible core 2.20: sanity test fix in the ibmi_copy, ibmi_fetch, and ibmi_script action plugins (use Python 3 built-in `str` instead of `ansible.module_utils.six.string_types`).
+- ibmi_fix: with the `apply_only` operation, do not return the PTF lists that come from querying all PTF
+  products and PTF ids, because these may become too large and cause an error.
+- Documentation: note the minimum Paramiko level required for modules that depend on it (not yet provided by
+  the Python 3.9 Paramiko yum package), and that ibmi_synchronize_files and ibmi_sync_files can use a Linux
+  source node in addition to an IBM i source node. Document that users running QPWDLVL 4 on IBM i 7.5 and 7.6
+  need a specific PTF for the IBM iaccess package for performing a local DB connection without credentials with ODBC.
+
+### Testing improvements
+
+- New integration test for ibmi_download_fix_from_cloud_status. Updated integration tests for
+  ibmi_download_fix_from_cloud (image and async downloads) and for the sync_apply_individual_ptfs,
+  sync_apply_individual_ptfs_local, and sync_apply_ptf_group roles. These tests now obtain the download
+  credentials from the IBM i test host, so they can be fully automated, and several allow BAT style execution
+  (short negative tests only).
+- The Jenkinsfile now includes BAT tests for ibmi_download_fix_from_cloud, ibmi_download_fix_from_cloud_status,
+  and the sync_apply roles, and installs sqlite3 for the build. A new `.script/run_bat_tests.sh` script is added.
+- Integration tests for ibmi_sync_files and ibmi_synchronize: fix various issues and a runtime jinja warning, and
+  use `accept_hostkey` where needed. Add an integration test for ibmi_user_and_group passwords with special
+  characters.
+- Integration test targets that were marked `unsupported` (for example ibmi_fix, ibmi_display_fix, and several
+  role tests) are now `shippable/posix/group4`, so `ansible-test integration` no longer requires
+  `--allow-unsupported` to run them.
+
 ## v3.5.1 (2026-09-08)
 
 This release has minor fixes or improvements with the pyodbc / ODBC path.

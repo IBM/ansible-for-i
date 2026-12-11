@@ -92,6 +92,7 @@
       ibm.power_ibmi.ibmi_sql_query:
         sql: 'SELECT OS_VERSION, OS_RELEASE FROM SYSIBMADM.ENV_SYS_INFO'
       register: sql_query
+      delegate_to: testhost
     # - name: delete the ptfs from repo if it does exist
     - name: Set individual_ptfs
       ansible.builtin.set_fact:

@@ -13,8 +13,15 @@
 #        Requires the test machine to have IBM EFD entitlement for SJ08667.
 #        If the machine is not entitled, PTC03 will fail with Client.Authentication.NotAuthorized.
 #        In that case, remove PTC03 from this list and keep only PTC01/PTC02.
+# PTC07  async *SAVF (wait=false) — polls status; comparable timing to PTC03
+#        Excluded from BAT by default due to added polling time; add when pipeline allows.
+#
+# PTC08  sync *SAVF with use_repo_db=true — similar timing to PTC03; included in BAT.
+#
+# PTC09–PTC12 excluded from BAT — all require EFD ISO build + image file download (long-running).
 #
 # NTC02–NTC05  Ansible parameter validation failures — instant, no network call needed.
+# NTC10–NTC11  Module-level parameter rejection — instant, no network call needed.
 #
 # NTC01 (invalid credentials) and NTC07 (incomplete credentials) are excluded from
 # BAT — they make a live cloud API call that may add latency and is redundant with
@@ -24,7 +31,10 @@ tc_execute:
   - PTC01
   - PTC02
   - PTC03
+  - PTC08
   - NTC02
   - NTC03
   - NTC04
   - NTC05
+  - NTC10
+  - NTC11

@@ -1,0 +1,8 @@
+---
+# Default values for fix_repo_extract_single_ptf_image_info
+
+# Path to the SQLite3 repository database on the control node.
+# Must be fully expanded (no ~) because ibmi_fix_repo does not call expanduser.
+# Defaults to the same path used by the cloud download modules.
+fix_repo_extract_single_ptf_image_info_database: >-
+  {{ lookup('env', 'HOME') }}/ibmi_ansible/fix_management/repo.sqlite3

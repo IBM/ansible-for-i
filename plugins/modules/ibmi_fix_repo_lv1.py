@@ -163,7 +163,7 @@ import re
 import json
 
 
-__ibmi_module_version__ = "3.5.1"
+__ibmi_module_version__ = "3.6.0"
 
 images = []
 ptf_repo_lv1_table = 'ptf_repo_lv1_info'
@@ -657,7 +657,6 @@ def main():
         checksum=checksum,
         parameters=parameters,
         fields=fields,
-        sqlite3Version=sqlite3.version,
         sqlite3Runtime=sqlite3.sqlite_version,
     )
 
