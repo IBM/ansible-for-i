@@ -107,6 +107,8 @@ ipl_source
 msg
   Message to display to users before reboot.
 
+  Only used when send\_msg is true.
+
 
   | **required**: false
   | **type**: str
@@ -171,6 +173,18 @@ reboot_type
   | **type**: str
   | **default**: \*IPLA
   | **choices**: \*IPLA, \*SYS, \*FULL
+
+
+     
+send_msg
+  Whether to send a break message via SNDBRKMSG command to all workstation users before the reboot.
+
+  When false, no SNDBRKMSG command is issued prior to the IPL and the msg parameter is ignored.
+
+
+  | **required**: false
+  | **type**: bool
+  | **default**: True
 
 
      
