@@ -60,6 +60,7 @@
 <li class="toctree-l3"><a class="reference internal" href="ibmi_display_subsystem.html">ibmi_display_subsystem – Displays all currently active subsystems or currently active jobs in a subsystem</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix.html">ibmi_download_fix – Download fix through SNDPTFORD</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix_from_cloud.html">ibmi_download_fix_from_cloud – Download fix using the cloud API to Electronic Fix Delivery (EFD).</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix_from_cloud_status.html">ibmi_download_fix_from_cloud_status – Check or advance the status of an asynchronous EFD cloud download.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix_status.html">ibmi_download_fix_status – Checking whether the fix downloading complete</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_end_subsystem.html">ibmi_end_subsystem – End an active subsystem.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_ethernet_port.html">ibmi_ethernet_port – Retrieves all the ethernet ports(both virtual and physical)information on the system.</a></li>
@@ -116,9 +117,9 @@
 <li class="toctree-l3"><a class="reference internal" href="ibmi_submit_job.html">ibmi_submit_job – Submit a job on IBM i system. This module functions like SBMJOB.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_subsystem.html">ibmi_subsystem – Manage a subsystem with various operations.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_sync.html">ibmi_sync – Synchronize a save file from current IBM i node A to another IBM i node B.</a></li>
-<li class="toctree-l3"><a class="reference internal" href="ibmi_sync_files.html">ibmi_sync_files – Synchronize a list of files from current IBM i node A to another IBM i node B.</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_sync_files.html">ibmi_sync_files – Synchronize a list of files from current node A (IBM i or Linux) to an IBM i node B.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize.html">ibmi_synchronize – Synchronize a save file from IBM i node A to another IBM i node B</a></li>
-<li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize_files.html">ibmi_synchronize_files – Synchronize a list of files from IBM i node A to another IBM i node B</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize_files.html">ibmi_synchronize_files – Synchronize a list of files from node A (IBM i or Linux) to an IBM i node B</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_sysval.html">ibmi_sysval – Displays the specified system value</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_tcp_interface.html">ibmi_tcp_interface – Add, change, remove or query a tcp/ip interface.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_tcp_server_service.html">ibmi_tcp_server_service – Manage tcp server</a></li>
@@ -225,10 +226,10 @@
 </dd>
 <dt>operation</dt><dd><p>The operation for the fix, the options are as follows</p>
 <p>load_and_apply will load the PTF and apply the PTF</p>
-<p>apply_only will only apply the PTF</p>
+<p>apply_only will only apply the already-loaded PTF via APYPTF. Does not populate <code class="docutils literal notranslate"><span class="pre">ptf_list</span></code> or <code class="docutils literal notranslate"><span class="pre">ptf_not_on_system_list</span></code> in the result. The post-apply query is skipped entirely because with the default <code class="docutils literal notranslate"><span class="pre">product_id=*ALL</span></code> and <code class="docutils literal notranslate"><span class="pre">fix_list=[*ALL]</span></code> it would return every PTF on the system, producing a JSON response possibly too large for the SSH transport channel. If you need PTF status after applying, use a separate <code class="docutils literal notranslate"><span class="pre">query</span></code> operation.</p>
 <p>load_only will only load the PTF by LODPTF</p>
 <p>remove will remove the PTF</p>
-<p>query will return the specific PTF status</p>
+<p>query will return the specific PTF status. When neither <code class="docutils literal notranslate"><span class="pre">product_id</span></code> nor <code class="docutils literal notranslate"><span class="pre">fix_list</span></code> narrows the query (both are <code class="docutils literal notranslate"><span class="pre">*ALL</span></code> or omitted), the query reads every row in <code class="docutils literal notranslate"><span class="pre">QSYS2.PTF_INFO</span></code> and may produce a response too large for the SSH transport channel on systems with many PTFs. Supplying explicit PTF identifiers in <code class="docutils literal notranslate"><span class="pre">fix_list</span></code> when using <code class="docutils literal notranslate"><span class="pre">query</span></code> will avoid this issue.</p>
 <div class="line-block">
 <div class="line"><strong>required</strong>: false</div>
 <div class="line"><strong>type</strong>: str</div>
@@ -303,6 +304,8 @@
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Ansible hosts file need to specify ansible_python_interpreter=/QOpenSys/pkgs/bin/python3(or python2)</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">apply_only</span></code>, <code class="docutils literal notranslate"><span class="pre">ptf_list</span></code> and <code class="docutils literal notranslate"><span class="pre">ptf_not_on_system_list</span></code> are always returned as empty lists. The post-apply <code class="docutils literal notranslate"><span class="pre">QSYS2.PTF_INFO</span></code> query is unconditionally skipped to prevent a possible SSH channel buffer overflow when <code class="docutils literal notranslate"><span class="pre">product_id</span></code> and <code class="docutils literal notranslate"><span class="pre">fix_list</span></code> are both <code class="docutils literal notranslate"><span class="pre">*ALL</span></code> (the defaults for that operation). Use a subsequent <code class="docutils literal notranslate"><span class="pre">query</span></code> call if post-apply PTF status is required.</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">query</span></code> with <code class="docutils literal notranslate"><span class="pre">fix_list=['*ALL']</span></code> and no <code class="docutils literal notranslate"><span class="pre">product_id</span></code> (or <code class="docutils literal notranslate"><span class="pre">product_id='*ALL'</span></code>), the module queries all rows in <code class="docutils literal notranslate"><span class="pre">QSYS2.PTF_INFO</span></code> with no filter. On systems with many PTFs this can exceed the SSH channel buffer and cause a deserialization failure. Providing explicit PTF identifiers in <code class="docutils literal notranslate"><span class="pre">fix_list</span></code> when using <code class="docutils literal notranslate"><span class="pre">query</span></code> will avoid the issue.</p>
 </div>
 </section>
 <section id="see-also">
@@ -415,10 +418,10 @@
 </div></blockquote>
 </dd>
 <dt>ptf_not_on_system_list</dt><dd><div class="line-block">
-<div class="line">The PTF list contains the ones that are not on the system.</div>
+<div class="line">The PTF identifiers requested but not found on the system. Always an empty list for apply_only (post-apply query is skipped).</div>
 </div>
 <div class="line-block">
-<div class="line"><strong>returned</strong>: When use option query.</div>
+<div class="line"><strong>returned</strong>: When rc is zero. Always empty for apply_only.</div>
 <div class="line"><strong>type</strong>: list</div>
 <div class="line"><strong>sample</strong>:</div>
 </div>
@@ -429,10 +432,10 @@
 </div></blockquote>
 </dd>
 <dt>ptf_list</dt><dd><div class="line-block">
-<div class="line">The PTF list returned by the query option.</div>
+<div class="line">The PTF detail records returned by the post-operation QSYS2.PTF_INFO query. Populated for query, load_and_apply, load_only, and remove. Always an empty list for apply_only: the post-apply query is unconditionally skipped to prevent an SSH channel buffer overflow that may occur when product_id and fix_list are both *ALL (their defaults for that operation). Use a separate query operation if post-apply PTF status is needed.</div>
 </div>
 <div class="line-block">
-<div class="line"><strong>returned</strong>: When use option query.</div>
+<div class="line"><strong>returned</strong>: When rc is zero. Always empty for apply_only.</div>
 <div class="line"><strong>type</strong>: list</div>
 <div class="line"><strong>sample</strong>:</div>
 </div>
@@ -443,7 +446,7 @@
 </div></blockquote>
 </dd>
 <dt>requisite_ptf_list</dt><dd><div class="line-block">
-<div class="line">The PTF list contains the requiste PTF of the PTF being applied.</div>
+<div class="line">The PTF list contains the requisite PTFs of the PTF being applied.</div>
 </div>
 <div class="line-block">
 <div class="line"><strong>returned</strong>: When use option apply_only.</div>
@@ -457,10 +460,10 @@
 </div></blockquote>
 </dd>
 <dt>load_fail_dict</dt><dd><div class="line-block">
-<div class="line">The PTF list contains the PTFs which failed to be loaded and the reason. When PTF list which should be loaded is *ALL, the result is empty.</div>
+<div class="line">The PTF list contains the PTFs which failed to be loaded and the reason. When the PTF list to be loaded is *ALL, the result is empty.</div>
 </div>
 <div class="line-block">
-<div class="line"><strong>returned</strong>: When use option apply_only or load_and_apply.</div>
+<div class="line"><strong>returned</strong>: When use option load_and_apply or load_only.</div>
 <div class="line"><strong>type</strong>: list</div>
 <div class="line"><strong>sample</strong>:</div>
 </div>

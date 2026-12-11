@@ -19,7 +19,7 @@
     <script src="../_static/js/theme.js"></script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="ibmi_download_fix_status – Checking whether the fix downloading complete" href="ibmi_download_fix_status.html" />
+    <link rel="next" title="ibmi_download_fix_from_cloud_status – Check or advance the status of an asynchronous EFD cloud download." href="ibmi_download_fix_from_cloud_status.html" />
     <link rel="prev" title="ibmi_download_fix – Download fix through SNDPTFORD" href="ibmi_download_fix.html" /> 
 </head>
 
@@ -66,6 +66,7 @@
 <li class="toctree-l4"><a class="reference internal" href="#return-values">Return Values</a></li>
 </ul>
 </li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix_from_cloud_status.html">ibmi_download_fix_from_cloud_status – Check or advance the status of an asynchronous EFD cloud download.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_download_fix_status.html">ibmi_download_fix_status – Checking whether the fix downloading complete</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_end_subsystem.html">ibmi_end_subsystem – End an active subsystem.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_ethernet_port.html">ibmi_ethernet_port – Retrieves all the ethernet ports(both virtual and physical)information on the system.</a></li>
@@ -114,9 +115,9 @@
 <li class="toctree-l3"><a class="reference internal" href="ibmi_submit_job.html">ibmi_submit_job – Submit a job on IBM i system. This module functions like SBMJOB.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_subsystem.html">ibmi_subsystem – Manage a subsystem with various operations.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_sync.html">ibmi_sync – Synchronize a save file from current IBM i node A to another IBM i node B.</a></li>
-<li class="toctree-l3"><a class="reference internal" href="ibmi_sync_files.html">ibmi_sync_files – Synchronize a list of files from current IBM i node A to another IBM i node B.</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_sync_files.html">ibmi_sync_files – Synchronize a list of files from current node A (IBM i or Linux) to an IBM i node B.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize.html">ibmi_synchronize – Synchronize a save file from IBM i node A to another IBM i node B</a></li>
-<li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize_files.html">ibmi_synchronize_files – Synchronize a list of files from IBM i node A to another IBM i node B</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ibmi_synchronize_files.html">ibmi_synchronize_files – Synchronize a list of files from node A (IBM i or Linux) to an IBM i node B</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_sysval.html">ibmi_sysval – Displays the specified system value</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_tcp_interface.html">ibmi_tcp_interface – Add, change, remove or query a tcp/ip interface.</a></li>
 <li class="toctree-l3"><a class="reference internal" href="ibmi_tcp_server_service.html">ibmi_tcp_server_service – Manage tcp server</a></li>
@@ -168,11 +169,11 @@
 <section id="synopsis">
 <h2><a class="toc-backref" href="#id1" role="doc-backlink">Synopsis</a><a class="headerlink" href="#synopsis" title="Link to this heading"></a></h2>
 <ul class="simple">
-<li><p>The <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud</span></code> module downloads fixes using a cloud API to Electronic Fix Delivery (EFD). This allows fixes to be downloaded to a Linux server for those environments where it is not possible to download to an IBM i server, e.g., due to network restrictions. Users should continue to use module ibmi_download_fix (based on the SNDPTFORD CL command) for downloading fixes to an IBM i server.</p></li>
-<li><p>Only individual PTFs can be downloaded due to current cloud API limitations.</p></li>
-<li><p>Individual PTFs are only provided in save files due to current cloud API limitations.</p></li>
+<li><p>The <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud</span></code> module downloads fixes using a cloud API to Electronic Fix Delivery (EFD). This allows fixes to be downloaded to a Linux server for those environments where it is not possible to download to an IBM i server, e.g., due to network restrictions. Users can continue to use module ibmi_download_fix (based on the SNDPTFORD CL command) for downloading fixes to an IBM i server.</p></li>
+<li><p>Individual PTFs can be downloaded as save files (<code class="docutils literal notranslate"><span class="pre">delivery_format='*SAVF'</span></code>), and also as image files (<code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code>).</p></li>
+<li><p>PTF groups, TRs, and cumulative packages can be downloaded as virtual images (<code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code>).</p></li>
 <li><p>The downloaded save files and cover letters will have sym links created in the download directory to follow naming protocols for these files on the IBM i server in the QGPL library. The PTF file link is “Q&lt;ptf_id&gt;.FILE” and the cover letter file link is “Q&lt;pfd_id&gt;.MBR”.</p></li>
-<li><p>Future support will include virtual images for PTFS, PTF groups, and cumulative PTF packages.</p></li>
+<li><p>Image format downloads will include a .TXT file with the order information and one or more .BIN ISO image files.</p></li>
 </ul>
 </section>
 <section id="parameters">
@@ -191,6 +192,25 @@
 <div class="line"><strong>type</strong>: dict</div>
 </div>
 </dd>
+<dt>database</dt><dd><p>Path to the SQLite3 repository database file used to record download results.</p>
+<p>Only used when <code class="docutils literal notranslate"><span class="pre">use_repo_db=true</span></code>.</p>
+<p>Defaults to <code class="docutils literal notranslate"><span class="pre">~/ibmi_ansible/fix_management/repo.sqlite3</span></code>, which is always writable by the Ansible control-node user without elevated permissions.</p>
+<div class="line-block">
+<div class="line"><strong>required</strong>: False</div>
+<div class="line"><strong>type</strong>: path</div>
+<div class="line"><strong>default</strong>: ~/ibmi_ansible/fix_management/repo.sqlite3</div>
+</div>
+</dd>
+<dt>delivery_format</dt><dd><p>Specifies the delivery format for the downloaded fix.</p>
+<p><code class="docutils literal notranslate"><span class="pre">'*SAVF'</span></code> downloads individual PTFs as save files. This is the default and matches the behaviour of <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">'*IMAGE'</span></code> downloads PTF groups, cumulative packages, or individual PTFs with requisites as virtual image (<code class="docutils literal notranslate"><span class="pre">.BIN</span></code>) volumes. The <code class="docutils literal notranslate"><span class="pre">sync_apply_ptf_group</span></code> role can be used to apply.</p>
+<div class="line-block">
+<div class="line"><strong>required</strong>: False</div>
+<div class="line"><strong>type</strong>: str</div>
+<div class="line"><strong>default</strong>: *SAVF</div>
+<div class="line"><strong>choices</strong>: *SAVF, *IMAGE</div>
+</div>
+</dd>
 <dt>directory</dt><dd><p>Directory to download the fix files to. The directory is created if it does not already exist. The full or absolute directory path must be specified.</p>
 <div class="line-block">
 <div class="line"><strong>required</strong>: True</div>
@@ -198,6 +218,9 @@
 </div>
 </dd>
 <dt>include_requisites</dt><dd><p>Specifies if requisite PTFs should be included with the ordered PTFs.</p>
+<p>Applies only to individual PTFs (non-SF-prefixed IDs such as <code class="docutils literal notranslate"><span class="pre">SJ08024</span></code>, <code class="docutils literal notranslate"><span class="pre">SI73543</span></code>).</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">delivery_format='*SAVF'</span></code>, requisite save files are included in the download alongside the primary PTF save file.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code>, requisite PTFs are bundled in the virtual image alongside the primary PTF.</p>
 <div class="line-block">
 <div class="line"><strong>required</strong>: False</div>
 <div class="line"><strong>type</strong>: bool</div>
@@ -206,7 +229,7 @@
 <dt>operation</dt><dd><p>The various operations include</p>
 <p>Download the fix (includes validating fix entitlement based on the provided credentials).</p>
 <p>Validate machine entitlement for the fix based on credentials provided. No download occurs.</p>
-<p>Preview the fix. Useful for viewing the pre/co-requisite fixes. No download occurs.</p>
+<p>Preview the fix. Useful for viewing the pre/co-requisite fixes. No download occurs. Only applies to <code class="docutils literal notranslate"><span class="pre">delivery_format='*SAVF'</span></code>.</p>
 <div class="line-block">
 <div class="line"><strong>required</strong>: False</div>
 <div class="line"><strong>type</strong>: str</div>
@@ -229,11 +252,29 @@
 <div class="line"><strong>default</strong>: 15m</div>
 </div>
 </dd>
+<dt>use_repo_db</dt><dd><p>Whether to record download results in the SQLite repository database.</p>
+<p>For any async path (<code class="docutils literal notranslate"><span class="pre">wait=false</span></code>, either delivery format), this defaults to <code class="docutils literal notranslate"><span class="pre">true</span></code> because the database is required to track the download through its in-progress states (<code class="docutils literal notranslate"><span class="pre">PREPARING</span></code> for <code class="docutils literal notranslate"><span class="pre">*IMAGE</span></code> async; <code class="docutils literal notranslate"><span class="pre">DOWNLOADING</span></code> for <code class="docutils literal notranslate"><span class="pre">*SAVF</span></code> async) until <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code> transitions it to <code class="docutils literal notranslate"><span class="pre">DOWNLOADED</span></code>. Setting <code class="docutils literal notranslate"><span class="pre">use_repo_db=false</span></code> together with <code class="docutils literal notranslate"><span class="pre">wait=false</span></code> is rejected with an error.</p>
+<p>For synchronous paths (<code class="docutils literal notranslate"><span class="pre">wait=true</span></code>, either delivery format) this defaults to <code class="docutils literal notranslate"><span class="pre">false</span></code> but can be explicitly set to <code class="docutils literal notranslate"><span class="pre">true</span></code>. When <code class="docutils literal notranslate"><span class="pre">true</span></code> for a completed synchronous download, a <code class="docutils literal notranslate"><span class="pre">download_status</span></code> record with <code class="docutils literal notranslate"><span class="pre">download_status='DOWNLOADED'</span></code> is written to the database, plus a <code class="docutils literal notranslate"><span class="pre">single_ptf_info</span></code> record for each downloaded PTF (including requisites), or, for a PTF group <code class="docutils literal notranslate"><span class="pre">*IMAGE</span></code> download, a <code class="docutils literal notranslate"><span class="pre">ptf_group_image_info</span></code> record (group level, PTF list, image file names and checksums). This is the recommended setting when building a fix repository for use in repo-server workflows.</p>
+<p>For an asynchronous <code class="docutils literal notranslate"><span class="pre">*SAVF</span></code> download, <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code> writes the <code class="docutils literal notranslate"><span class="pre">single_ptf_info</span></code> records on completion. For an asynchronous <code class="docutils literal notranslate"><span class="pre">*IMAGE</span></code> download only the <code class="docutils literal notranslate"><span class="pre">download_status</span></code> record is tracked; the calling playbook adds the catalog record on completion, with role <code class="docutils literal notranslate"><span class="pre">fix_repo_extract_ptf_group_info</span></code> for a PTF group or role <code class="docutils literal notranslate"><span class="pre">fix_repo_extract_single_ptf_image_info</span></code> for an individual PTF.</p>
+<p>Requires SQLite3 on the host running the module.</p>
+<div class="line-block">
+<div class="line"><strong>required</strong>: False</div>
+<div class="line"><strong>type</strong>: bool</div>
+</div>
+</dd>
+<dt>wait</dt><dd><p>Controls whether the module blocks until the download is complete.</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">delivery_format='*SAVF'</span></code> this parameter defaults to <code class="docutils literal notranslate"><span class="pre">true</span></code> (synchronous). Applies to individual PTFs and also to group PTF IDs (though save-file download of group PTFs is not the recommended path — use <code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code> for groups). When <code class="docutils literal notranslate"><span class="pre">false</span></code>, the module completes the full EFD handshake synchronously to obtain download URLs, immediately launches a background file transfer subprocess, writes a <code class="docutils literal notranslate"><span class="pre">DOWNLOADING</span></code> record to the repository database, and returns without waiting for the transfer to finish. <code class="docutils literal notranslate"><span class="pre">use_repo_db=true</span></code> is required for this path and is enforced automatically when not set. Use <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code> to check for completion.</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code> this parameter defaults to <code class="docutils literal notranslate"><span class="pre">false</span></code>. Applies to individual PTFs (with or without <code class="docutils literal notranslate"><span class="pre">include_requisites</span></code>) and to PTF groups, cumulative packages, and Technology Refreshes (SF-prefixed IDs). When <code class="docutils literal notranslate"><span class="pre">false</span></code>, the module sends the ISO order to EFD (steps 1-3) and returns immediately with <code class="docutils literal notranslate"><span class="pre">download_status='PREPARING'</span></code> and the <code class="docutils literal notranslate"><span class="pre">efd_transaction_id</span></code> needed to check progress later via <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code>. The ISO is built by EFD asynchronously; <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code> polls for readiness and then starts the file transfer in the background. When <code class="docutils literal notranslate"><span class="pre">true</span></code>, the module blocks until all image volumes are downloaded (synchronous).</p>
+<div class="line-block">
+<div class="line"><strong>required</strong>: False</div>
+<div class="line"><strong>type</strong>: bool</div>
+</div>
+</dd>
 </dl>
 </section>
 <section id="examples">
 <h2><a class="toc-backref" href="#id3" role="doc-backlink">Examples</a><a class="headerlink" href="#examples" title="Link to this heading"></a></h2>
-<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Download an individual PTF</span>
+<div class="highlight-yaml+jinja notranslate"><div class="highlight"><pre><span></span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Download an individual PTF as a save file (default)</span>
 <span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SJ08024'</span>
 <span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
@@ -244,6 +285,81 @@
 <span class="w">    </span><span class="p p-Indicator">}</span>
 <span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SJ08024"</span>
 <span class="w">    </span><span class="nt">include_requisites</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Download a PTF group as a virtual image (always the latest level)</span>
+<span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SF99965'</span>
+<span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
+<span class="w">      </span><span class="s">'machine_model'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'HEX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'machine_type'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'9080'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'serial_number'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'XXXXXXX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'country'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'US'</span>
+<span class="w">    </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SF99965"</span>
+<span class="w">    </span><span class="nt">delivery_format</span><span class="p">:</span><span class="w"> </span><span class="s">'*IMAGE'</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Start an asynchronous virtual image download (default for IMAGE)</span>
+<span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SF99740'</span>
+<span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
+<span class="w">      </span><span class="s">'machine_model'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'HEX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'machine_type'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'9080'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'serial_number'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'XXXXXXX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'country'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'US'</span>
+<span class="w">    </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SF99740"</span>
+<span class="w">    </span><span class="nt">delivery_format</span><span class="p">:</span><span class="w"> </span><span class="s">'*IMAGE'</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cloud_download</span>
+<span class="w">  </span><span class="c1"># Returns immediately with download_status='PREPARING' and efd_transaction_id.</span>
+<span class="w">  </span><span class="c1"># Use ibmi_download_fix_from_cloud_status to poll for completion.</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Wait synchronously for a virtual image download to complete</span>
+<span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SF99740'</span>
+<span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
+<span class="w">      </span><span class="s">'machine_model'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'HEX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'machine_type'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'9080'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'serial_number'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'XXXXXXX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'country'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'US'</span>
+<span class="w">    </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SF99740"</span>
+<span class="w">    </span><span class="nt">delivery_format</span><span class="p">:</span><span class="w"> </span><span class="s">'*IMAGE'</span>
+<span class="w">    </span><span class="nt">wait</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Download individual PTF with requisites and record in repo DB</span>
+<span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SJ08024'</span>
+<span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
+<span class="w">      </span><span class="s">'machine_model'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'HEX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'machine_type'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'9080'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'serial_number'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'XXXXXXX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'country'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'US'</span>
+<span class="w">    </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SJ08024"</span>
+<span class="w">    </span><span class="nt">include_requisites</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">use_repo_db</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">database</span><span class="p">:</span><span class="w"> </span><span class="s">"~/ibmi_ansible/fix_management/repo.sqlite3"</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cloud_download</span>
+<span class="w">  </span><span class="c1"># download_list contains one entry per PTF downloaded (primary + requisites).</span>
+<span class="w">  </span><span class="c1"># Each entry is written to single_ptf_info and a DOWNLOADED download_status</span>
+<span class="w">  </span><span class="c1"># record is written so repo-server workflows can locate the files.</span>
+
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Start an asynchronous save-file download (background transfer)</span>
+<span class="w">  </span><span class="nt">ibm.power_ibmi.ibmi_download_fix_from_cloud</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ptf_id</span><span class="p">:</span><span class="w"> </span><span class="s">'SJ08024'</span>
+<span class="w">    </span><span class="nt">credentials</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span>
+<span class="w">      </span><span class="s">'machine_model'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'HEX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'machine_type'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'9080'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'serial_number'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'XXXXXXX'</span><span class="p p-Indicator">,</span>
+<span class="w">      </span><span class="s">'country'</span><span class="p p-Indicator">:</span><span class="w"> </span><span class="s">'US'</span>
+<span class="w">    </span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">directory</span><span class="p">:</span><span class="w"> </span><span class="s">"~/PTFs/SJ08024"</span>
+<span class="w">    </span><span class="nt">include_requisites</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">delivery_format</span><span class="p">:</span><span class="w"> </span><span class="s">'*SAVF'</span>
+<span class="w">    </span><span class="nt">wait</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+<span class="w">  </span><span class="nt">register</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cloud_download</span>
+<span class="w">  </span><span class="c1"># Returns immediately with download_status='DOWNLOADING' and a batch_sentinel</span>
+<span class="w">  </span><span class="c1"># path.  Run ibmi_download_fix_from_cloud_status later to check completion.</span>
 </pre></div>
 </div>
 </section>
@@ -315,7 +431,7 @@
 </div>
 </dd>
 <dt>updates</dt><dd><div class="line-block">
-<div class="line">Updates recieved from EFD portal after sending the payload. Includes information on the fixes with the preview operation. Includes information on the downloaded files with the the download operation. Provided in JSON format (list of dictionaries).</div>
+<div class="line">Updates recieved from EFD portal after sending the payload. Includes information on the fixes with the preview operation. Includes information on the downloaded files with the download operation. Provided in JSON format (list of dictionaries).</div>
 </div>
 <div class="line-block">
 <div class="line"><strong>returned</strong>: always</div>
@@ -329,7 +445,7 @@
 </div></blockquote>
 </dd>
 <dt>download_list</dt><dd><div class="line-block">
-<div class="line">The successful downloaded fix list including a dictionary entry for each PTF.</div>
+<div class="line">The successful downloaded fix list including a dictionary entry for each PTF. For <code class="docutils literal notranslate"><span class="pre">delivery_format='*SAVF'</span></code> a single-item list is returned per PTF. For <code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code> with <code class="docutils literal notranslate"><span class="pre">wait=true</span></code> one entry per <code class="docutils literal notranslate"><span class="pre">.BIN</span></code> volume file is returned, all sharing the same <code class="docutils literal notranslate"><span class="pre">ptf_id</span></code> and <code class="docutils literal notranslate"><span class="pre">file_path</span></code>. For <code class="docutils literal notranslate"><span class="pre">delivery_format='*IMAGE'</span></code> with <code class="docutils literal notranslate"><span class="pre">wait=false</span></code> a single entry is returned with <code class="docutils literal notranslate"><span class="pre">download_status='PREPARING'</span></code> and the <code class="docutils literal notranslate"><span class="pre">efd_transaction_id</span></code> to use with <code class="docutils literal notranslate"><span class="pre">ibmi_download_fix_from_cloud_status</span></code> to track progress.</div>
 </div>
 <div class="line-block">
 <div class="line"><strong>returned</strong>: always</div>
@@ -337,7 +453,7 @@
 <div class="line"><strong>sample</strong>:</div>
 </div>
 <blockquote>
-<div><div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="p">[{</span><span class="s2">"file_name"</span><span class="p">:</span> <span class="s2">"QSJ08213.FILE"</span><span class="p">,</span> <span class="s2">"file_path"</span><span class="p">:</span> <span class="s2">"/home/gjertsen/ansible/ptf_repo/SJ08213/"</span><span class="p">,</span> <span class="s2">"product"</span><span class="p">:</span> <span class="s2">"5770JV1"</span><span class="p">,</span> <span class="s2">"ptf_id"</span><span class="p">:</span> <span class="s2">"SJ08213"</span><span class="p">,</span> <span class="s2">"release"</span><span class="p">:</span> <span class="s2">"V7R6M0"</span><span class="p">}]</span>
+<div><div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="p">[{</span><span class="s2">"delivery_format"</span><span class="p">:</span> <span class="s2">"*SAVF"</span><span class="p">,</span> <span class="s2">"file_name"</span><span class="p">:</span> <span class="s2">"QSJ08213.FILE"</span><span class="p">,</span> <span class="s2">"file_path"</span><span class="p">:</span> <span class="s2">"/home/gjertsen/ansible/ptf_repo/SJ08213/"</span><span class="p">,</span> <span class="s2">"product"</span><span class="p">:</span> <span class="s2">"5770JV1"</span><span class="p">,</span> <span class="s2">"ptf_id"</span><span class="p">:</span> <span class="s2">"SJ08213"</span><span class="p">,</span> <span class="s2">"release"</span><span class="p">:</span> <span class="s2">"V7R6M0"</span><span class="p">}]</span>
 </pre></div>
 </div>
 </div></blockquote>
@@ -352,7 +468,7 @@
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="ibmi_download_fix.html" class="btn btn-neutral float-left" title="ibmi_download_fix – Download fix through SNDPTFORD" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="ibmi_download_fix_status.html" class="btn btn-neutral float-right" title="ibmi_download_fix_status – Checking whether the fix downloading complete" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="ibmi_download_fix_from_cloud_status.html" class="btn btn-neutral float-right" title="ibmi_download_fix_from_cloud_status – Check or advance the status of an asynchronous EFD cloud download." accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>
